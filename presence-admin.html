@@ -3,73 +3,93 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Ronin — who's online</title>
+<title>RONIN — Who is online</title>
 <!--
   Ronin presence admin (Rob, 2026-12-13). Standalone page, no CDN.
-  Open it in any browser. It asks for the Supabase URL + anon (publishable)
-  key once and remembers them in this browser's localStorage, then signs in
+  The Supabase URL + anon (publishable) key are hard-coded below; sign in
   with Rob's Ronin account email + password — RLS only lets that account
   read app_presence (see PRESENCE_SQL.sql; replace the email there first).
   NEVER paste the service_role key here.
-  Downloads come from GitHub's public API (appdistrohq/download releases).
+  Downloads come from GitHub's public API (appdistrohq/download releases)
+  and feed the Downloads total card.
 -->
 <style>
-  body { font-family: system-ui, sans-serif; background:#111; color:#eee; margin:0; padding:20px; }
-  h1 { font-size:22px; margin:0 0 4px; } h2 { font-size:16px; margin:26px 0 8px; }
-  .sub { color:#999; font-size:13px; margin-bottom:16px; }
-  label { display:block; font-size:13px; color:#bbb; margin:10px 0 4px; }
-  input { width:100%; max-width:520px; padding:9px; border-radius:8px; border:1px solid #444;
-          background:#1c1c1c; color:#eee; box-sizing:border-box; }
-  button { margin-top:14px; padding:10px 22px; border:0; border-radius:8px;
-           background:#e02020; color:#fff; font-weight:700; cursor:pointer; }
-  button.ghost { background:#333; }
-  table { border-collapse:collapse; width:100%; font-size:14px; }
-  th, td { text-align:left; padding:8px 10px; border-bottom:1px solid #2c2c2c; vertical-align:top; }
-  th { color:#999; font-weight:600; font-size:12px; text-transform:uppercase; letter-spacing:.04em; }
-  .on { color:#3ddc84; font-weight:700; } .off { color:#777; }
-  .err { color:#ff6b6b; white-space:pre-wrap; }
-  .counts { display:flex; gap:24px; flex-wrap:wrap; font-size:14px; }
-  .counts b { font-size:20px; display:block; }
-  .muted { color:#888; font-size:12px; }
+  * { box-sizing: border-box; }
+  body { font-family: system-ui, sans-serif; background: #0a0a0a; color: #eee;
+         margin: 0; padding: 24px 20px 40px; }
+  .wrap { max-width: 1100px; margin: 0 auto; }
+  h1 { font-size: 28px; margin: 0 0 4px; letter-spacing: .01em; }
+  .sub { color: #999; font-size: 14px; margin-bottom: 20px; }
+  label { display: block; font-size: 13px; color: #bbb; margin: 12px 0 4px; }
+  input { width: 100%; padding: 10px; border-radius: 8px; border: 1px solid #444;
+          background: #1c1c1c; color: #eee; font-size: 15px; }
+  button { margin-top: 16px; padding: 10px 22px; border: 0; border-radius: 8px;
+           background: #e02020; color: #fff; font-weight: 700; cursor: pointer; }
+  button.ghost { background: #333; margin-top: 0; padding: 8px 16px; }
+  #login { max-width: 420px; background: #161616; border: 1px solid #2c2c2c;
+           border-radius: 12px; padding: 8px 20px 20px; }
+  .cards { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 20px; }
+  .card { flex: 1 1 150px; background: #161616; border: 1px solid #2c2c2c;
+          border-radius: 12px; padding: 16px; }
+  .card .num { display: block; font-size: 40px; line-height: 1.1;
+               font-weight: 800; color: #e02020; }
+  .card .label { display: block; margin-top: 4px; color: #999; font-size: 12px;
+                 font-weight: 600; text-transform: uppercase; letter-spacing: .06em; }
+  .table-wrap { overflow-x: auto; background: #161616; border: 1px solid #2c2c2c;
+                border-radius: 12px; }
+  table { border-collapse: collapse; width: 100%; min-width: 640px; font-size: 14px; }
+  th, td { text-align: left; padding: 10px 14px; border-bottom: 1px solid #2c2c2c;
+           vertical-align: top; white-space: nowrap; }
+  tbody tr:last-child td { border-bottom: 0; }
+  th { color: #999; font-weight: 600; font-size: 12px; text-transform: uppercase;
+       letter-spacing: .04em; }
+  .on { color: #3ddc84; font-weight: 700; } .off { color: #777; }
+  .err { color: #ff6b6b; white-space: pre-wrap; margin-top: 10px; }
+  .muted { color: #888; font-size: 12px; }
+  .footer { display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
+            margin-top: 16px; }
+  .footer .muted { margin-right: auto; }
 </style>
 </head>
 <body>
-<h1>Ronin — who's online</h1>
-<div class="sub" id="status">Not signed in.</div>
+<div class="wrap">
+  <h1>RONIN — Who is online</h1>
+  <div class="sub">Admin only · updates every 30 seconds</div>
 
-<div id="login">
-  <details><summary>Advanced</summary>
-  <label>Supabase URL</label>
-  <input id="url" placeholder="https://ctluakbpzyknlrwokreo.supabase.co">
-  <label>Supabase anon (publishable) key</label>
-  <input id="anon" placeholder="eyJ…">
-  </details>
-  <label>Email</label>
-  <input id="email" type="email" autocomplete="username">
-  <label>Password</label>
-  <input id="password" type="password" autocomplete="current-password">
-  <br><button id="signin">Sign in</button>
-  <div class="err" id="loginErr"></div>
-</div>
+  <div id="login">
+    <label for="email">Email</label>
+    <input id="email" type="email" autocomplete="username">
+    <label for="password">Password</label>
+    <input id="password" type="password" autocomplete="current-password">
+    <button id="signin">Sign in</button>
+    <div class="err" id="loginErr"></div>
+  </div>
 
-<div id="main" style="display:none">
-  <div class="counts" id="counts"></div>
-  <h2>Devices</h2>
-  <table>
-    <thead><tr>
-      <th>Status</th><th>App</th><th>Version</th><th>Device</th>
-      <th>Account</th><th>Watching</th><th>Last seen</th>
-    </tr></thead>
-    <tbody id="rows"></tbody>
-  </table>
-  <p class="muted">Online = heartbeat in the last 3 minutes (Lite mode beats every
-     5 minutes, so Lite devices can show offline between beats — check Last seen).
-     Auto-refreshes every 30 seconds.</p>
-  <button class="ghost" id="refresh">Refresh now</button>
-  <button class="ghost" id="signout">Sign out</button>
+  <div id="main" style="display:none">
+    <div class="cards">
+      <div class="card"><span class="num" id="statOnline">0</span><span class="label">Online now</span></div>
+      <div class="card"><span class="num" id="statTv">0</span><span class="label">TV</span></div>
+      <div class="card"><span class="num" id="statPhone">0</span><span class="label">Phone</span></div>
+      <div class="card"><span class="num" id="statDesktop">0</span><span class="label">Desktop</span></div>
+      <div class="card"><span class="num" id="statDownloads">—</span><span class="label">Downloads total</span></div>
+    </div>
 
-  <h2>Downloads (GitHub, current files)</h2>
-  <div id="downloads" class="muted">Loading…</div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr>
+          <th>Status</th><th>App + version</th><th>Device</th>
+          <th>Account</th><th>Watching</th>
+        </tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+
+    <div class="footer">
+      <span class="muted" id="status">Not signed in.</span>
+      <button class="ghost" id="refresh">Refresh now</button>
+      <button class="ghost" id="signout">Sign out</button>
+    </div>
+  </div>
 </div>
 
 <script>
@@ -84,7 +104,7 @@ var token = sessionStorage.getItem("roninPresenceToken") || "";
 var refreshToken = sessionStorage.getItem("roninPresenceRefreshToken") || "";
 var refreshTimer = null;
 var refreshPromise = null;
-$("url").value = cfg.url; $("anon").value = cfg.anon; $("email").value = cfg.email;
+$("email").value = cfg.email;
 
 function esc(s) {
   return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
@@ -157,6 +177,7 @@ function showLogin(message) {
   if (refreshTimer) { clearInterval(refreshTimer); refreshTimer = null; }
   $("main").style.display = "none"; $("login").style.display = "";
   $("status").textContent = message || "Not signed in.";
+  $("loginErr").textContent = message || "";
   $("password").value = "";
 }
 
@@ -204,50 +225,54 @@ function fetchPresence(retried) {
       render(res.j);
     })
     .catch(function (e) {
-      $("rows").innerHTML = '<tr><td colspan="7" class="err">' + esc(e.message || e) + "</td></tr>";
+      $("rows").innerHTML = '<tr><td colspan="5" class="err">' + esc(e.message || e) + "</td></tr>";
     });
+}
+
+function deviceKind(r) {
+  var t = [r.device_type, r.platform, r.device_kind, r.app, r.device_model]
+    .join(" ").toLowerCase();
+  if (/\btv\b|android tv|fire ?tv|firestick|fire stick|shield|chromecast|google tv|apple tv|roku|tizen|webos|bravia/.test(t)) return "tv";
+  if (/desktop|windows|macos|mac os|linux|electron|chromebook|\bpc\b|\bweb\b/.test(t)) return "desktop";
+  return "phone";
 }
 
 function render(rows) {
   var now = Date.now();
   var online = rows.filter(function (r) { return now - Date.parse(r.updated_at) < 180000; });
-  function countBy(list, key) {
-    var m = {};
-    list.forEach(function (r) { var k = r[key] || "?"; m[k] = (m[k] || 0) + 1; });
-    return Object.keys(m).sort().map(function (k) { return esc(k) + ": " + m[k]; }).join(" · ") || "—";
-  }
-  $("counts").innerHTML =
-    "<div><b>" + online.length + "</b>online now</div>" +
-    "<div><b>" + rows.length + "</b>devices seen</div>" +
-    "<div>Online by app<br>" + countBy(online, "app") + "</div>" +
-    "<div>Online by version<br>" + countBy(online, "version_name") + "</div>";
+  var kinds = { tv: 0, phone: 0, desktop: 0 };
+  online.forEach(function (r) { kinds[deviceKind(r)]++; });
+  $("statOnline").textContent = online.length;
+  $("statTv").textContent = kinds.tv;
+  $("statPhone").textContent = kinds.phone;
+  $("statDesktop").textContent = kinds.desktop;
   $("rows").innerHTML = rows.map(function (r) {
     var on = now - Date.parse(r.updated_at) < 180000;
+    var appVersion = esc(r.app || "—") +
+      (r.version_name ? " " + esc(r.version_name) : "") +
+      (r.version_code ? " (" + esc(r.version_code) + ")" : "");
     return "<tr>" +
-      '<td class="' + (on ? "on" : "off") + '">' + (on ? "● online" : "○ offline") + "</td>" +
-      "<td>" + esc(r.app) + "</td>" +
-      "<td>" + esc(r.version_name || "?") + (r.version_code ? " (" + esc(r.version_code) + ")" : "") + "</td>" +
+      '<td class="' + (on ? "on" : "off") + '">' + (on ? "● Online" : "○ " + ago(r.updated_at)) + "</td>" +
+      "<td>" + appVersion + "</td>" +
       "<td>" + esc(r.device_model || "?") + "</td>" +
       "<td>" + esc(r.account_label || "—") + "</td>" +
-      "<td>" + esc(r.now_watching || "—") + "</td>" +
-      "<td>" + ago(r.updated_at) + "</td></tr>";
-  }).join("") || '<tr><td colspan="7" class="muted">No devices yet — heartbeat starts with the next build.</td></tr>';
+      "<td>" + esc(r.now_watching || "—") + "</td></tr>";
+  }).join("") || '<tr><td colspan="5" class="muted">No devices yet — heartbeat starts with the next build.</td></tr>';
 }
 
 function loadDownloads() {
   fetch("https://api.github.com/repos/appdistrohq/download/releases?per_page=100")
     .then(function (r) { return r.json(); })
     .then(function (releases) {
-      var total = 0, lines = [];
+      var total = 0;
       releases.forEach(function (rel) {
         (rel.assets || []).forEach(function (a) {
           total += a.download_count || 0;
-          lines.push(esc(rel.tag_name) + " / " + esc(a.name) + ": <b>" + (a.download_count || 0) + "</b>");
         });
       });
-      $("downloads").innerHTML = "Total: <b>" + total + "</b><br>" + lines.join("<br>");
+      $("statDownloads").textContent = total;
     })
-    .catch(function (e) { $("downloads").textContent = "GitHub counts unavailable: " + (e.message || e); });
+    .catch(function () { $("statDownloads").textContent = "—"; });
 }
 
 if ((token || refreshToken) && cfg.url && cfg.anon) showMain();
