@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Watch on Ronin</title>
+<meta name="description" content="Open this title in Ronin, or download the app.">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: #000; color: #fff; min-height: 100vh;
+    font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    display: flex; flex-direction: column; align-items: center;
+    padding: 40px 20px 56px; text-align: center;
+  }
+  .logo {
+    font-size: 44px; font-weight: 800; letter-spacing: 6px; line-height: 1;
+  }
+  .logo .o { color: #E02020; }
+  .tagline { color: #bbb; margin-top: 10px; font-size: 15px; }
+  .poster {
+    margin-top: 32px; width: 200px; aspect-ratio: 2 / 3; object-fit: cover;
+    border-radius: 14px; background: #1a1a1a; display: none;
+    box-shadow: 0 12px 40px rgba(224, 32, 32, .25);
+  }
+  h1 { margin-top: 24px; font-size: 28px; font-weight: 700; max-width: 520px; }
+  .year { color: #bbb; font-size: 17px; margin-top: 6px; }
+  .watch {
+    margin-top: 30px; display: inline-block; background: #E02020; color: #fff;
+    font-size: 19px; font-weight: 700; text-decoration: none;
+    padding: 16px 44px; border-radius: 999px; border: 0; cursor: pointer;
+  }
+  .watch:active { background: #b81818; }
+  .noapp { margin-top: 18px; color: #bbb; font-size: 15px; }
+  .noapp a { color: #fff; }
+  #download {
+    display: none; margin-top: 36px; max-width: 520px; width: 100%;
+    border: 1px solid #333; border-radius: 16px; padding: 26px 22px;
+    background: #0d0d0d;
+  }
+  #download h2 { font-size: 20px; margin-bottom: 8px; }
+  #download p { color: #bbb; font-size: 15px; line-height: 1.5; }
+  .apk {
+    margin-top: 18px; display: inline-block; background: #fff; color: #000;
+    font-size: 17px; font-weight: 700; text-decoration: none;
+    padding: 14px 36px; border-radius: 999px;
+  }
+  .tv { margin-top: 22px; font-size: 15px; line-height: 1.7; color: #bbb; }
+  .tv b { color: #fff; letter-spacing: 2px; }
+</style>
+</head>
+<body>
+  <div class="logo">R<span class="o">O</span>NIN</div>
+  <div class="tagline">Someone shared this with you</div>
+
+  <img class="poster" id="poster" alt="">
+  <h1 id="title">Watch on Ronin</h1>
+  <div class="year" id="year"></div>
+
+  <button class="watch" id="watch" type="button">▶ Watch on Ronin</button>
+  <div class="noapp">Don’t have Ronin yet? <a href="#" id="showDownload">Get the app</a></div>
+
+  <section id="download">
+    <h2>Get Ronin</h2>
+    <p>Install Ronin, then tap the shared link again — it opens straight on this title.</p>
+    <a class="apk" href="https://github.com/appdistrohq/download/releases/download/phone-v1.3.47/app.apk">Download for Android</a>
+    <div class="tv">
+      On a Fire TV / Android TV, open the <b>Downloader</b> app and enter:<br>
+      Stable&nbsp; <b>6354677</b> &nbsp;·&nbsp; Beta&nbsp; <b>9327733</b>
+    </div>
+  </section>
+
+<script>
+  (function () {
+    var q = new URLSearchParams(location.search);
+    var title = q.get('title') || '';
+    var year = q.get('year') || '';
+    var poster = q.get('poster') || '';
+
+    if (title) {
+      document.getElementById('title').textContent = title;
+      document.title = title + (year ? ' (' + year + ')' : '') + ' — Ronin';
+    }
+    if (year) document.getElementById('year').textContent = year;
+    if (poster) {
+      var img = document.getElementById('poster');
+      img.src = /^https?:\/\//.test(poster)
+        ? poster
+        : 'https://image.tmdb.org/t/p/w500' + (poster.charAt(0) === '/' ? poster : '/' + poster);
+      img.alt = title;
+      img.onload = function () { img.style.display = 'block'; };
+    }
+
+    var download = document.getElementById('download');
+    function showDownload() {
+      download.style.display = 'block';
+      download.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+    document.getElementById('showDownload').addEventListener('click', function (e) {
+      e.preventDefault();
+      showDownload();
+    });
+
+    // App-open attempt: ronin://title?<same params>, then the Android
+    // intent URL (package-pinned). If we're still here after ~1.5s the app
+    // almost certainly isn't installed — prompt to download it.
+    document.getElementById('watch').addEventListener('click', function () {
+      var params = location.search.replace(/^\?/, '');
+      var appUrl = 'ronin://title' + (params ? '?' + params : '');
+      var intentUrl = 'intent://title' + (params ? '?' + params : '') +
+        '#Intent;scheme=ronin;package=com.roniniptv.app;end';
+      var left = false;
+      function onHide() { if (document.hidden) left = true; }
+      document.addEventListener('visibilitychange', onHide);
+      location.href = appUrl;
+      setTimeout(function () {
+        if (!left && !document.hidden) location.href = intentUrl;
+      }, 600);
+      setTimeout(function () {
+        document.removeEventListener('visibilitychange', onHide);
+        if (!left && !document.hidden) showDownload();
+      }, 1500);
+    });
+  })();
+</script>
+</body>
+</html>
