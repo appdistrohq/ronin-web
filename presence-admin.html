@@ -81,6 +81,9 @@ var cfg = {
   email: localStorage.getItem("roninPresenceEmail") || ""
 };
 var token = sessionStorage.getItem("roninPresenceToken") || "";
+var refreshToken = sessionStorage.getItem("roninPresenceRefreshToken") || "";
+var refreshTimer = null;
+var refreshPromise = null;
 $("url").value = cfg.url; $("anon").value = cfg.anon; $("email").value = cfg.email;
 
 function esc(s) {
@@ -110,20 +113,20 @@ $("signin").onclick = function () {
     method: "POST",
     headers: { "apikey": cfg.anon, "Content-Type": "application/json" },
     body: JSON.stringify({ email: cfg.email, password: $("password").value })
-  }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
+  }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, status: r.status, j: j }; }); })
     .then(function (res) {
       if (!res.ok || !res.j.access_token) {
         throw new Error(res.j.msg || res.j.error_description || "Sign-in failed");
       }
-      token = res.j.access_token;
-      sessionStorage.setItem("roninPresenceToken", token);
+      storeTokens(res.j);
       showMain();
     })
     .catch(function (e) { $("loginErr").textContent = String(e.message || e); });
 };
 
 $("signout").onclick = function () {
-  token = ""; sessionStorage.removeItem("roninPresenceToken");
+  token = ""; refreshToken = ""; sessionStorage.removeItem("roninPresenceToken"); sessionStorage.removeItem("roninPresenceRefreshToken");
+  if (refreshTimer) { clearInterval(refreshTimer); refreshTimer = null; }
   $("main").style.display = "none"; $("login").style.display = "";
   $("status").textContent = "Not signed in.";
 };
@@ -135,15 +138,69 @@ function showMain() {
   $("status").textContent = "Signed in as " + cfg.email;
   loadPresence();
   loadDownloads();
-  setInterval(loadPresence, 30000);
+  if (!refreshTimer) refreshTimer = setInterval(loadPresence, 30000);
 }
 
-function loadPresence() {
+function storeTokens(j) {
+  token = j.access_token;
+  sessionStorage.setItem("roninPresenceToken", token);
+  if (j.refresh_token) {
+    refreshToken = j.refresh_token;
+    sessionStorage.setItem("roninPresenceRefreshToken", refreshToken);
+  }
+}
+
+function showLogin(message) {
+  token = ""; refreshToken = "";
+  sessionStorage.removeItem("roninPresenceToken");
+  sessionStorage.removeItem("roninPresenceRefreshToken");
+  if (refreshTimer) { clearInterval(refreshTimer); refreshTimer = null; }
+  $("main").style.display = "none"; $("login").style.display = "";
+  $("status").textContent = message || "Not signed in.";
+  $("password").value = "";
+}
+
+function refreshSession() {
+  if (refreshPromise) return refreshPromise;
+  if (!refreshToken) return Promise.reject(new Error("No refresh token"));
+  refreshPromise = fetch(cfg.url + "/auth/v1/token?grant_type=refresh_token", {
+    method: "POST",
+    headers: { "apikey": cfg.anon, "Content-Type": "application/json" },
+    body: JSON.stringify({ refresh_token: refreshToken })
+  }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, status: r.status, j: j }; }); })
+    .then(function (res) {
+      if (!res.ok || !res.j.access_token) {
+        throw new Error(res.j.msg || res.j.error_description || "Session refresh failed");
+      }
+      storeTokens(res.j);
+    });
+  var done = function () { refreshPromise = null; };
+  refreshPromise.then(done, done);
+  return refreshPromise;
+}
+
+function loadPresence() { fetchPresence(false); }
+
+function fetchPresence(retried) {
+  if (!token && refreshToken && !retried) {
+    return refreshSession().then(
+      function () { return fetchPresence(true); },
+      function () { showLogin("Session expired — sign in again."); }
+    );
+  }
   fetch(cfg.url + "/rest/v1/app_presence?select=*&order=updated_at.desc", {
     headers: { "apikey": cfg.anon, "Authorization": "Bearer " + token }
-  }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
+  }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, status: r.status, j: j }; }); })
     .then(function (res) {
-      if (!res.ok) throw new Error((res.j && res.j.message) || "Read failed — is PRESENCE_SQL.sql run, with your email in it?");
+      var msg = (res.j && (res.j.message || res.j.msg || res.j.error_description)) || "";
+      if (res.status === 401 || /jwt expired/i.test(msg) || (res.j && res.j.code === "PGRST303")) {
+        if (retried) { showLogin("Session expired — sign in again."); return; }
+        return refreshSession().then(
+          function () { return fetchPresence(true); },
+          function () { showLogin("Session expired — sign in again."); }
+        );
+      }
+      if (!res.ok) throw new Error(msg || "Read failed — is PRESENCE_SQL.sql run, with your email in it?");
       render(res.j);
     })
     .catch(function (e) {
@@ -193,7 +250,7 @@ function loadDownloads() {
     .catch(function (e) { $("downloads").textContent = "GitHub counts unavailable: " + (e.message || e); });
 }
 
-if (token && cfg.url && cfg.anon) showMain();
+if ((token || refreshToken) && cfg.url && cfg.anon) showMain();
 </script>
 </body>
 </html>
