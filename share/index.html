@@ -73,6 +73,9 @@
 <script>
   (function () {
     var q = new URLSearchParams(location.search);
+    // Short link (2026-12-13): ?t=m<tmdbId> / ?t=s<tmdbId> / ?t=x<metaId>.
+    // No public TMDB key exists for this page, so short links show the
+    // generic RONIN page; old long-param links still show title/poster.
     var title = q.get('title') || '';
     var year = q.get('year') || '';
     var poster = q.get('poster') || '';
@@ -101,7 +104,8 @@
       showDownload();
     });
 
-    // App-open attempt: ronin://title?<same params>, then the Android
+    // App-open attempt: ronin://title?<same params> (short ?t= or old
+    // long params — the app parses both), then the Android
     // intent URL (package-pinned). If we're still here after ~1.5s the app
     // almost certainly isn't installed — prompt to download it.
     document.getElementById('watch').addEventListener('click', function () {
