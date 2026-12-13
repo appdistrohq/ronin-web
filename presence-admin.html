@@ -76,7 +76,7 @@
 "use strict";
 var $ = function (id) { return document.getElementById(id); };
 var cfg = {
-  url: localStorage.getItem("roninPresenceUrl") || "",
+  url: "https://ctluakbpzyknlrwokreo.supabase.co",
   anon: localStorage.getItem("roninPresenceAnon") || "sb_publishable_e5_mN-HJFGYFgViGw5gUXA_jER0Fcb1",
   email: localStorage.getItem("roninPresenceEmail") || ""
 };
@@ -99,7 +99,7 @@ function ago(iso) {
 }
 
 $("signin").onclick = function () {
-  cfg.url = $("url").value.trim().replace(/\/+$/, "");
+  cfg.url = "https://ctluakbpzyknlrwokreo.supabase.co";
   cfg.anon = $("anon").value.trim();
   cfg.email = $("email").value.trim();
   localStorage.setItem("roninPresenceUrl", cfg.url);
