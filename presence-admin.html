@@ -77,7 +77,7 @@
 var $ = function (id) { return document.getElementById(id); };
 var cfg = {
   url: "https://ctluakbpzyknlrwokreo.supabase.co",
-  anon: localStorage.getItem("roninPresenceAnon") || "sb_publishable_e5_mN-HJFGYFgViGw5gUXA_jER0Fcb1",
+  anon: "sb_publishable_e5_mN-HJFGYFgViGw5gUXA_jER0Fcb1",
   email: localStorage.getItem("roninPresenceEmail") || ""
 };
 var token = sessionStorage.getItem("roninPresenceToken") || "";
@@ -100,7 +100,7 @@ function ago(iso) {
 
 $("signin").onclick = function () {
   cfg.url = "https://ctluakbpzyknlrwokreo.supabase.co";
-  cfg.anon = $("anon").value.trim();
+  cfg.anon = "sb_publishable_e5_mN-HJFGYFgViGw5gUXA_jER0Fcb1";
   cfg.email = $("email").value.trim();
   localStorage.setItem("roninPresenceUrl", cfg.url);
   localStorage.setItem("roninPresenceAnon", cfg.anon);
