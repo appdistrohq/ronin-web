@@ -3,108 +3,95 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>RONIN — Who is online</title>
+<title>Ronin — who's online</title>
 <!--
-  Ronin presence admin (Rob, 2026-12-13). Standalone page, no CDN.
-  The Supabase URL + anon (publishable) key are hard-coded below; sign in
+  Ronin presence admin (Rob, 2026-12-13; IP grouping 2026-12-22).
+  Standalone page, no CDN. Devices group by server-captured IP
+  (PRESENCE_IP_SQL.sql: cf-connecting-ip in presence_beat) — same IP
+  usually = same household; VPN/CGNAT can merge strangers, dynamic
+  ISP addresses move households. IPs are Rob-only via RLS.
+  Open it in any browser. It asks for the Supabase URL + anon (publishable)
+  key once and remembers them in this browser's localStorage, then signs in
   with Rob's Ronin account email + password — RLS only lets that account
   read app_presence (see PRESENCE_SQL.sql; replace the email there first).
   NEVER paste the service_role key here.
-  Downloads come from GitHub's public API (appdistrohq/download releases)
-  and feed the Downloads total card.
+  Downloads come from GitHub's public API (appdistrohq/download releases).
 -->
 <style>
-  * { box-sizing: border-box; }
-  body { font-family: system-ui, sans-serif; background: #0a0a0a; color: #eee;
-         margin: 0; padding: 24px 20px 40px; }
-  .wrap { max-width: 1100px; margin: 0 auto; }
-  h1 { font-size: 28px; margin: 0 0 4px; letter-spacing: .01em; }
-  .sub { color: #999; font-size: 14px; margin-bottom: 20px; }
-  label { display: block; font-size: 13px; color: #bbb; margin: 12px 0 4px; }
-  input { width: 100%; padding: 10px; border-radius: 8px; border: 1px solid #444;
-          background: #1c1c1c; color: #eee; font-size: 15px; }
-  button { margin-top: 16px; padding: 10px 22px; border: 0; border-radius: 8px;
-           background: #e02020; color: #fff; font-weight: 700; cursor: pointer; }
-  button.ghost { background: #333; margin-top: 0; padding: 8px 16px; }
-  #login { max-width: 420px; background: #161616; border: 1px solid #2c2c2c;
-           border-radius: 12px; padding: 8px 20px 20px; }
-  .cards { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 20px; }
-  .card { flex: 1 1 150px; background: #161616; border: 1px solid #2c2c2c;
-          border-radius: 12px; padding: 16px; }
-  .card .num { display: block; font-size: 40px; line-height: 1.1;
-               font-weight: 800; color: #e02020; }
-  .card .label { display: block; margin-top: 4px; color: #999; font-size: 12px;
-                 font-weight: 600; text-transform: uppercase; letter-spacing: .06em; }
-  .table-wrap { overflow-x: auto; background: #161616; border: 1px solid #2c2c2c;
-                border-radius: 12px; }
-  table { border-collapse: collapse; width: 100%; min-width: 640px; font-size: 14px; }
-  th, td { text-align: left; padding: 10px 14px; border-bottom: 1px solid #2c2c2c;
-           vertical-align: top; white-space: nowrap; }
-  tbody tr:last-child td { border-bottom: 0; }
-  th { color: #999; font-weight: 600; font-size: 12px; text-transform: uppercase;
-       letter-spacing: .04em; }
-  .on { color: #3ddc84; font-weight: 700; } .off { color: #777; }
-  .err { color: #ff6b6b; white-space: pre-wrap; margin-top: 10px; }
-  .muted { color: #888; font-size: 12px; }
-  .footer { display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
-            margin-top: 16px; }
-  .footer .muted { margin-right: auto; }
+  body { font-family: system-ui, sans-serif; background:#111; color:#eee; margin:0; padding:20px; }
+  h1 { font-size:22px; margin:0 0 4px; } h2 { font-size:16px; margin:26px 0 8px; }
+  .sub { color:#999; font-size:13px; margin-bottom:16px; }
+  label { display:block; font-size:13px; color:#bbb; margin:10px 0 4px; }
+  input { width:100%; max-width:520px; padding:9px; border-radius:8px; border:1px solid #444;
+          background:#1c1c1c; color:#eee; box-sizing:border-box; }
+  button { margin-top:14px; padding:10px 22px; border:0; border-radius:8px;
+           background:#e02020; color:#fff; font-weight:700; cursor:pointer; }
+  button.ghost { background:#333; }
+  table { border-collapse:collapse; width:100%; font-size:14px; }
+  th, td { text-align:left; padding:8px 10px; border-bottom:1px solid #2c2c2c; vertical-align:top; }
+  th { color:#999; font-weight:600; font-size:12px; text-transform:uppercase; letter-spacing:.04em; }
+  .on { color:#3ddc84; font-weight:700; } .off { color:#777; }
+  .err { color:#ff6b6b; white-space:pre-wrap; }
+  .counts { display:flex; gap:24px; flex-wrap:wrap; font-size:14px; }
+  .counts b { font-size:20px; display:block; }
+  .muted { color:#888; font-size:12px; }
+  tr.group td { background:#1c1c1c; font-weight:700; padding-top:12px; }
+  tr.group .muted { font-weight:400; }
+  td.ip { font-family:ui-monospace, monospace; font-size:13px; }
 </style>
 </head>
 <body>
-<div class="wrap">
-  <h1>RONIN — Who is online</h1>
-  <div class="sub">Admin only · updates every 30 seconds</div>
+<h1>Ronin — who's online</h1>
+<div class="sub" id="status">Not signed in.</div>
 
-  <div id="login">
-    <label for="email">Email</label>
-    <input id="email" type="email" autocomplete="username">
-    <label for="password">Password</label>
-    <input id="password" type="password" autocomplete="current-password">
-    <button id="signin">Sign in</button>
-    <div class="err" id="loginErr"></div>
-  </div>
+<div id="login">
+  <details><summary>Advanced</summary>
+  <label>Supabase URL</label>
+  <input id="url" placeholder="https://ctluakbpzyknlrwokreo.supabase.co">
+  <label>Supabase anon (publishable) key</label>
+  <input id="anon" placeholder="eyJ…">
+  </details>
+  <label>Email</label>
+  <input id="email" type="email" autocomplete="username">
+  <label>Password</label>
+  <input id="password" type="password" autocomplete="current-password">
+  <br><button id="signin">Sign in</button>
+  <div class="err" id="loginErr"></div>
+</div>
 
-  <div id="main" style="display:none">
-    <div class="cards">
-      <div class="card"><span class="num" id="statOnline">0</span><span class="label">Online now</span></div>
-      <div class="card"><span class="num" id="statTv">0</span><span class="label">TV</span></div>
-      <div class="card"><span class="num" id="statPhone">0</span><span class="label">Phone</span></div>
-      <div class="card"><span class="num" id="statDesktop">0</span><span class="label">Desktop</span></div>
-      <div class="card"><span class="num" id="statDownloads">—</span><span class="label">Downloads total</span></div>
-    </div>
+<div id="main" style="display:none">
+  <div class="counts" id="counts"></div>
+  <h2>Devices <button class="ghost" id="groupToggle" style="margin:0 0 0 10px;padding:5px 14px;font-size:13px"></button></h2>
+  <table>
+    <thead><tr>
+      <th>Status</th><th>App</th><th>Version</th><th>Device</th>
+      <th>Account</th><th>IP address</th><th>Watching</th><th>Last seen</th>
+    </tr></thead>
+    <tbody id="rows"></tbody>
+  </table>
+  <p class="muted">Online = heartbeat in the last 3 minutes (Lite mode beats every
+     5 minutes, so Lite devices can show offline between beats — check Last seen).
+     Auto-refreshes every 30 seconds. Grouped by IP = same household,
+     usually (IPv6 grouped by /64; VPN/CGNAT can merge strangers,
+     dynamic addresses move). “IP unknown” = beat from before the IP
+     SQL ran, or no header captured.</p>
+  <button class="ghost" id="refresh">Refresh now</button>
+  <button class="ghost" id="signout">Sign out</button>
 
-    <div class="table-wrap">
-      <table>
-        <thead><tr>
-          <th>Status</th><th>App + version</th><th>Device</th>
-          <th>Account</th><th>Watching</th>
-        </tr></thead>
-        <tbody id="rows"></tbody>
-      </table>
-    </div>
-
-    <div class="footer">
-      <span class="muted" id="status">Not signed in.</span>
-      <button class="ghost" id="refresh">Refresh now</button>
-      <button class="ghost" id="signout">Sign out</button>
-    </div>
-  </div>
+  <h2>Downloads (GitHub, current files)</h2>
+  <div id="downloads" class="muted">Loading…</div>
 </div>
 
 <script>
 "use strict";
 var $ = function (id) { return document.getElementById(id); };
 var cfg = {
-  url: "https://ctluakbpzyknlrwokreo.supabase.co",
-  anon: "sb_publishable_e5_mN-HJFGYFgViGw5gUXA_jER0Fcb1",
+  url: localStorage.getItem("roninPresenceUrl") || "",
+  anon: localStorage.getItem("roninPresenceAnon") || "",
   email: localStorage.getItem("roninPresenceEmail") || ""
 };
 var token = sessionStorage.getItem("roninPresenceToken") || "";
-var refreshToken = sessionStorage.getItem("roninPresenceRefreshToken") || "";
-var refreshTimer = null;
-var refreshPromise = null;
-$("email").value = cfg.email;
+$("url").value = cfg.url; $("anon").value = cfg.anon; $("email").value = cfg.email;
 
 function esc(s) {
   return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
@@ -122,8 +109,8 @@ function ago(iso) {
 }
 
 $("signin").onclick = function () {
-  cfg.url = "https://ctluakbpzyknlrwokreo.supabase.co";
-  cfg.anon = "sb_publishable_e5_mN-HJFGYFgViGw5gUXA_jER0Fcb1";
+  cfg.url = $("url").value.trim().replace(/\/+$/, "");
+  cfg.anon = $("anon").value.trim();
   cfg.email = $("email").value.trim();
   localStorage.setItem("roninPresenceUrl", cfg.url);
   localStorage.setItem("roninPresenceAnon", cfg.anon);
@@ -133,20 +120,20 @@ $("signin").onclick = function () {
     method: "POST",
     headers: { "apikey": cfg.anon, "Content-Type": "application/json" },
     body: JSON.stringify({ email: cfg.email, password: $("password").value })
-  }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, status: r.status, j: j }; }); })
+  }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
     .then(function (res) {
       if (!res.ok || !res.j.access_token) {
         throw new Error(res.j.msg || res.j.error_description || "Sign-in failed");
       }
-      storeTokens(res.j);
+      token = res.j.access_token;
+      sessionStorage.setItem("roninPresenceToken", token);
       showMain();
     })
     .catch(function (e) { $("loginErr").textContent = String(e.message || e); });
 };
 
 $("signout").onclick = function () {
-  token = ""; refreshToken = ""; sessionStorage.removeItem("roninPresenceToken"); sessionStorage.removeItem("roninPresenceRefreshToken");
-  if (refreshTimer) { clearInterval(refreshTimer); refreshTimer = null; }
+  token = ""; sessionStorage.removeItem("roninPresenceToken");
   $("main").style.display = "none"; $("login").style.display = "";
   $("status").textContent = "Not signed in.";
 };
@@ -158,124 +145,129 @@ function showMain() {
   $("status").textContent = "Signed in as " + cfg.email;
   loadPresence();
   loadDownloads();
-  if (!refreshTimer) refreshTimer = setInterval(loadPresence, 30000);
+  setInterval(loadPresence, 30000);
 }
 
-function storeTokens(j) {
-  token = j.access_token;
-  sessionStorage.setItem("roninPresenceToken", token);
-  if (j.refresh_token) {
-    refreshToken = j.refresh_token;
-    sessionStorage.setItem("roninPresenceRefreshToken", refreshToken);
-  }
-}
-
-function showLogin(message) {
-  token = ""; refreshToken = "";
-  sessionStorage.removeItem("roninPresenceToken");
-  sessionStorage.removeItem("roninPresenceRefreshToken");
-  if (refreshTimer) { clearInterval(refreshTimer); refreshTimer = null; }
-  $("main").style.display = "none"; $("login").style.display = "";
-  $("status").textContent = message || "Not signed in.";
-  $("loginErr").textContent = message || "";
-  $("password").value = "";
-}
-
-function refreshSession() {
-  if (refreshPromise) return refreshPromise;
-  if (!refreshToken) return Promise.reject(new Error("No refresh token"));
-  refreshPromise = fetch(cfg.url + "/auth/v1/token?grant_type=refresh_token", {
-    method: "POST",
-    headers: { "apikey": cfg.anon, "Content-Type": "application/json" },
-    body: JSON.stringify({ refresh_token: refreshToken })
-  }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, status: r.status, j: j }; }); })
-    .then(function (res) {
-      if (!res.ok || !res.j.access_token) {
-        throw new Error(res.j.msg || res.j.error_description || "Session refresh failed");
-      }
-      storeTokens(res.j);
-    });
-  var done = function () { refreshPromise = null; };
-  refreshPromise.then(done, done);
-  return refreshPromise;
-}
-
-function loadPresence() { fetchPresence(false); }
-
-function fetchPresence(retried) {
-  if (!token && refreshToken && !retried) {
-    return refreshSession().then(
-      function () { return fetchPresence(true); },
-      function () { showLogin("Session expired — sign in again."); }
-    );
-  }
+function loadPresence() {
   fetch(cfg.url + "/rest/v1/app_presence?select=*&order=updated_at.desc", {
     headers: { "apikey": cfg.anon, "Authorization": "Bearer " + token }
-  }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, status: r.status, j: j }; }); })
+  }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
     .then(function (res) {
-      var msg = (res.j && (res.j.message || res.j.msg || res.j.error_description)) || "";
-      if (res.status === 401 || /jwt expired/i.test(msg) || (res.j && res.j.code === "PGRST303")) {
-        if (retried) { showLogin("Session expired — sign in again."); return; }
-        return refreshSession().then(
-          function () { return fetchPresence(true); },
-          function () { showLogin("Session expired — sign in again."); }
-        );
-      }
-      if (!res.ok) throw new Error(msg || "Read failed — is PRESENCE_SQL.sql run, with your email in it?");
+      if (!res.ok) throw new Error((res.j && res.j.message) || "Read failed — is PRESENCE_SQL.sql run, with your email in it?");
       render(res.j);
     })
     .catch(function (e) {
-      $("rows").innerHTML = '<tr><td colspan="5" class="err">' + esc(e.message || e) + "</td></tr>";
+      $("rows").innerHTML = '<tr><td colspan="8" class="err">' + esc(e.message || e) + "</td></tr>";
     });
 }
 
-function deviceKind(r) {
-  var t = [r.device_type, r.platform, r.device_kind, r.app, r.device_model]
-    .join(" ").toLowerCase();
-  if (/\btv\b|android tv|fire ?tv|firestick|fire stick|shield|chromecast|google tv|apple tv|roku|tizen|webos|bravia/.test(t)) return "tv";
-  if (/desktop|windows|macos|mac os|linux|electron|chromebook|\bpc\b|\bweb\b/.test(t)) return "desktop";
-  return "phone";
+var groupByIp = localStorage.getItem("roninPresenceGroupByIp") !== "0";
+var lastRows = [];
+function ipGroupKey(ip) {
+  if (!ip) return "";
+  ip = String(ip).trim().toLowerCase();
+  if (ip.indexOf(":") === -1) return ip;               // IPv4: exact
+  var halves = ip.split("::");                          // IPv6: /64 prefix
+  var head = halves[0] ? halves[0].split(":") : [];
+  var tail = halves.length > 1 && halves[1] ? halves[1].split(":") : [];
+  while (head.length + tail.length < 8) head.push("0");
+  return head.concat(tail).slice(0, 4).map(function (h) {
+    return parseInt(h || "0", 16).toString(16);
+  }).join(":") + "::/64";
 }
-
+function rowHtml(r, now) {
+  var on = now - Date.parse(r.updated_at) < 180000;
+  return "<tr>" +
+    '<td class="' + (on ? "on" : "off") + '">' + (on ? "● online" : "○ offline") + "</td>" +
+    "<td>" + esc(r.app) + "</td>" +
+    "<td>" + esc(r.version_name || "?") + (r.version_code ? " (" + esc(r.version_code) + ")" : "") + "</td>" +
+    "<td>" + esc(r.device_model || "?") + "</td>" +
+    "<td>" + esc(r.account_label || "—") + "</td>" +
+    '<td class="ip">' + esc(r.ip_address || "—") + "</td>" +
+    "<td>" + esc(r.now_watching || "—") + "</td>" +
+    "<td>" + ago(r.updated_at) + "</td></tr>";
+}
 function render(rows) {
+  lastRows = rows;
   var now = Date.now();
-  var online = rows.filter(function (r) { return now - Date.parse(r.updated_at) < 180000; });
-  var kinds = { tv: 0, phone: 0, desktop: 0 };
-  online.forEach(function (r) { kinds[deviceKind(r)]++; });
-  $("statOnline").textContent = online.length;
-  $("statTv").textContent = kinds.tv;
-  $("statPhone").textContent = kinds.phone;
-  $("statDesktop").textContent = kinds.desktop;
-  $("rows").innerHTML = rows.map(function (r) {
-    var on = now - Date.parse(r.updated_at) < 180000;
-    var appVersion = esc(r.app || "—") +
-      (r.version_name ? " " + esc(r.version_name) : "") +
-      (r.version_code ? " (" + esc(r.version_code) + ")" : "");
-    return "<tr>" +
-      '<td class="' + (on ? "on" : "off") + '">' + (on ? "● Online" : "○ " + ago(r.updated_at)) + "</td>" +
-      "<td>" + appVersion + "</td>" +
-      "<td>" + esc(r.device_model || "?") + "</td>" +
-      "<td>" + esc(r.account_label || "—") + "</td>" +
-      "<td>" + esc(r.now_watching || "—") + "</td></tr>";
-  }).join("") || '<tr><td colspan="5" class="muted">No devices yet — heartbeat starts with the next build.</td></tr>';
+  function isOn(r) { return now - Date.parse(r.updated_at) < 180000; }
+  var online = rows.filter(isOn);
+  function countBy(list, key) {
+    var m = {};
+    list.forEach(function (r) { var k = r[key] || "?"; m[k] = (m[k] || 0) + 1; });
+    return Object.keys(m).sort().map(function (k) { return esc(k) + ": " + m[k]; }).join(" · ") || "—";
+  }
+  var households = {};
+  online.forEach(function (r) { households[ipGroupKey(r.ip_address) || "?"] = 1; });
+  $("counts").innerHTML =
+    "<div><b>" + online.length + "</b>online now</div>" +
+    "<div><b>" + Object.keys(households).length + "</b>households (IPs) online</div>" +
+    "<div><b>" + rows.length + "</b>devices seen</div>" +
+    "<div>Online by app<br>" + countBy(online, "app") + "</div>" +
+    "<div>Online by version<br>" + countBy(online, "version_name") + "</div>";
+  $("groupToggle").textContent = groupByIp ? "Flat list" : "Group by IP";
+  if (!rows.length) {
+    $("rows").innerHTML = '<tr><td colspan="8" class="muted">No devices yet — heartbeat starts with the next build.</td></tr>';
+    return;
+  }
+  if (!groupByIp) {
+    $("rows").innerHTML = rows.map(function (r) { return rowHtml(r, now); }).join("");
+    return;
+  }
+  var groups = {};
+  rows.forEach(function (r) {
+    var k = ipGroupKey(r.ip_address);
+    (groups[k] = groups[k] || []).push(r);
+  });
+  var keys = Object.keys(groups).sort(function (a, b) {
+    if (!a) return 1; if (!b) return -1;               // unknown IP last
+    var ga = groups[a], gb = groups[b];
+    var oa = ga.filter(isOn).length, ob = gb.filter(isOn).length;
+    if (ob !== oa) return ob - oa;                     // most online first
+    return Date.parse(gb[0].updated_at) - Date.parse(ga[0].updated_at);
+  });
+  $("rows").innerHTML = keys.map(function (k) {
+    var g = groups[k].slice().sort(function (a, b) {
+      if (isOn(a) !== isOn(b)) return isOn(a) ? -1 : 1;
+      return Date.parse(b.updated_at) - Date.parse(a.updated_at);
+    });
+    var on = g.filter(isOn).length;
+    var accounts = [];
+    g.forEach(function (r) {
+      if (r.account_label && accounts.indexOf(r.account_label) === -1) accounts.push(r.account_label);
+    });
+    var head = '<tr class="group"><td colspan="8">' +
+      (k ? "🏠 " + esc(k) : "IP unknown") +
+      ' <span class="muted">' + g.length + (g.length === 1 ? " device" : " devices") +
+      " · " + on + " online" +
+      (accounts.length ? " · " + esc(accounts.join(", ")) : "") +
+      "</span></td></tr>";
+    return head + g.map(function (r) { return rowHtml(r, now); }).join("");
+  }).join("");
 }
+$("groupToggle").onclick = function () {
+  groupByIp = !groupByIp;
+  localStorage.setItem("roninPresenceGroupByIp", groupByIp ? "1" : "0");
+  render(lastRows);
+};
 
 function loadDownloads() {
   fetch("https://api.github.com/repos/appdistrohq/download/releases?per_page=100")
     .then(function (r) { return r.json(); })
     .then(function (releases) {
-      var total = 0;
+      var total = 0, lines = [];
       releases.forEach(function (rel) {
         (rel.assets || []).forEach(function (a) {
           total += a.download_count || 0;
+          lines.push(esc(rel.tag_name) + " / " + esc(a.name) + ": <b>" + (a.download_count || 0) + "</b>");
         });
       });
-      $("statDownloads").textContent = total;
+      $("downloads").innerHTML = "Total: <b>" + total + "</b><br>" + lines.join("<br>");
     })
-    .catch(function () { $("statDownloads").textContent = "—"; });
+    .catch(function (e) { $("downloads").textContent = "GitHub counts unavailable: " + (e.message || e); });
 }
 
-if ((token || refreshToken) && cfg.url && cfg.anon) showMain();
+if (token && cfg.url && cfg.anon) showMain();
 </script>
 </body>
 </html>
