@@ -15,6 +15,11 @@
   with Rob's Ronin account email + password — RLS only lets that account
   read app_presence (see PRESENCE_SQL.sql; replace the email there first).
   NEVER paste the service_role key here.
+  Playback limits section (2026-12-22): per-account max simultaneous
+  playback devices (default 1, range 1-20) via the playback_admin_*
+  RPCs in PLAYBACK_SESSIONS_SQL.sql (v2) — the RPCs re-check server-side
+  that the signed-in email is Rob's admin email, so this section only
+  works signed in as Rob, and only after the v2 SQL is applied.
   Downloads come from GitHub's public API (appdistrohq/download releases).
 -->
 <style>
@@ -38,6 +43,10 @@
   tr.group td { background:#1c1c1c; font-weight:700; padding-top:12px; }
   tr.group .muted { font-weight:400; }
   td.ip { font-family:ui-monospace, monospace; font-size:13px; }
+  input.limitInput { width:70px; padding:6px 8px; }
+  button.saveLimit { margin:0; padding:6px 16px; font-size:13px; }
+  .rowStatus { font-size:12px; color:#888; margin-left:8px; }
+  .rowStatus.err { color:#ff6b6b; } .rowStatus.ok { color:#3ddc84; }
 </style>
 </head>
 <body>
@@ -77,6 +86,20 @@
      SQL ran, or no header captured.</p>
   <button class="ghost" id="refresh">Refresh now</button>
   <button class="ghost" id="signout">Sign out</button>
+
+  <h2>Playback limits</h2>
+  <p class="muted">Max simultaneous playback devices per account (default 1,
+     range 1–20). Raising takes effect on the next Play; lowering never
+     interrupts current playback — it is enforced on the next new Play.
+     Panel connection limits are separate.</p>
+  <div id="limitStatus" class="muted">Loading…</div>
+  <table>
+    <thead><tr>
+      <th>Account</th><th>Playing now</th><th>Max connections</th><th></th>
+    </tr></thead>
+    <tbody id="limitRows"></tbody>
+  </table>
+  <button class="ghost" id="refreshLimits">Refresh limits</button>
 
   <h2>Downloads (GitHub, current files)</h2>
   <div id="downloads" class="muted">Loading…</div>
@@ -136,6 +159,8 @@ $("signout").onclick = function () {
   token = ""; sessionStorage.removeItem("roninPresenceToken");
   $("main").style.display = "none"; $("login").style.display = "";
   $("status").textContent = "Not signed in.";
+  $("limitRows").innerHTML = "";
+  $("limitStatus").textContent = "";
 };
 $("refresh").onclick = loadPresence;
 
@@ -144,6 +169,7 @@ function showMain() {
   $("main").style.display = "";
   $("status").textContent = "Signed in as " + cfg.email;
   loadPresence();
+  loadLimits();
   loadDownloads();
   setInterval(loadPresence, 30000);
 }
@@ -249,6 +275,81 @@ $("groupToggle").onclick = function () {
   groupByIp = !groupByIp;
   localStorage.setItem("roninPresenceGroupByIp", groupByIp ? "1" : "0");
   render(lastRows);
+};
+
+// Playback limits: admin RPCs re-check the signed-in email server-side.
+// Loaded on sign-in + manual refresh only (not the 30 s presence refresh)
+// so an unsaved edit in a max input is never wiped.
+function rpc(name, body) {
+  return fetch(cfg.url + "/rest/v1/rpc/" + name, {
+    method: "POST",
+    headers: { "apikey": cfg.anon, "Authorization": "Bearer " + token,
+               "Content-Type": "application/json" },
+    body: JSON.stringify(body || {})
+  }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
+    .then(function (res) {
+      if (!res.ok) throw new Error((res.j && res.j.message) || (name + " failed"));
+      return res.j;
+    });
+}
+function loadLimits() {
+  $("limitStatus").textContent = "Loading…";
+  rpc("playback_admin_list_limits")
+    .then(function (rows) {
+      if (!Array.isArray(rows)) throw new Error("Unexpected limits response");
+      $("limitStatus").textContent = rows.length + (rows.length === 1 ? " account" : " accounts") +
+        " · playing now = live playback devices";
+      if (!rows.length) {
+        $("limitRows").innerHTML = '<tr><td colspan="4" class="muted">No accounts.</td></tr>';
+        return;
+      }
+      $("limitRows").innerHTML = rows.map(function (r) {
+        var max = parseInt(r.max_connections, 10);
+        if (isNaN(max) || max < 1 || max > 20) max = 1;
+        var active = parseInt(r.active_count, 10);
+        if (isNaN(active) || active < 0) active = 0;
+        return "<tr data-email=\"" + esc(r.email || "") + "\">" +
+          "<td>" + esc(r.email || "—") + "</td>" +
+          "<td>" + active + "</td>" +
+          '<td><input class="limitInput" type="number" min="1" max="20" step="1" value="' + max + '"></td>' +
+          '<td><button class="saveLimit">Save</button><span class="rowStatus"></span></td></tr>';
+      }).join("");
+    })
+    .catch(function (e) {
+      $("limitRows").innerHTML = "";
+      $("limitStatus").innerHTML = '<span class="err">Playback limits unavailable: ' +
+        esc(e.message || e) +
+        " — is the v2 playback SQL applied, and are you signed in as the admin account?</span>";
+    });
+}
+$("refreshLimits").onclick = loadLimits;
+$("limitRows").onclick = function (ev) {
+  var btn = ev.target;
+  if (!btn.classList || !btn.classList.contains("saveLimit")) return;
+  var tr = btn.closest("tr");
+  if (!tr) return;
+  var email = tr.getAttribute("data-email") || "";
+  var input = tr.querySelector(".limitInput");
+  var status = tr.querySelector(".rowStatus");
+  var max = parseInt(input && input.value, 10);
+  if (!email) { status.textContent = "No email on this row"; status.className = "rowStatus err"; return; }
+  if (isNaN(max) || max < 1 || max > 20) {
+    status.textContent = "Enter 1–20"; status.className = "rowStatus err"; return;
+  }
+  btn.disabled = true;
+  status.textContent = "Saving…"; status.className = "rowStatus";
+  rpc("playback_admin_set_limit", { p_email: email, p_max_connections: max })
+    .then(function (res) {
+      var saved = res && parseInt(res.max_connections, 10);
+      if (!isNaN(saved)) input.value = saved;
+      status.textContent = "Saved: max " + (isNaN(saved) ? max : saved);
+      status.className = "rowStatus ok";
+    })
+    .catch(function (e) {
+      status.textContent = String(e.message || e);
+      status.className = "rowStatus err";
+    })
+    .then(function () { btn.disabled = false; });
 };
 
 function loadDownloads() {
