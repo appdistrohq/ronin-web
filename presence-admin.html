@@ -27,7 +27,7 @@
   are queued locally until the session is allowed/active (the SQL refuses
   admin signals while pending). Video + D-pad keys are WebRTC (STUN, plus
   optional TURN saved in this browser's localStorage); keys go over the
-  "control" data channel as text "key:DPAD_UP" etc. Sessions cap at 15 min.
+  "control" data channel as text "key:DPAD_UP" etc. Sessions cap at 60 min.
 -->
 <style>
   body { font-family: system-ui, sans-serif; background:#111; color:#eee; margin:0; padding:20px; }
@@ -121,7 +121,7 @@
   <h2>Remote support</h2>
   <p class="muted">Use “Request control” on a device row above. The TV shows an
      Allow/Deny prompt with your reason — nothing is viewable or controllable
-     until Allow is pressed on the TV. Sessions end after 15 minutes, or with
+     until Allow is pressed on the TV. Sessions end after 60 minutes, or with
      End session. Keyboard: arrows + Enter + Escape (Back) work while a
      session is live.</p>
   <details><summary>TURN server (optional, for networks where STUN fails)</summary>
