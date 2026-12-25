@@ -64,6 +64,12 @@
   .remoteKeys button { margin:0; padding:10px 18px; background:#333; }
   #remoteStatus { font-size:14px; margin:8px 0; }
   #remoteStatus.err { color:#ff6b6b; }
+  #remoteDetail { font-family:ui-monospace, monospace; font-size:12px; color:#bbb;
+                  white-space:pre-wrap; margin:6px 0; }
+  #remoteDiag { font-family:ui-monospace, monospace; font-size:12px; color:#9fd8a8;
+                background:#161616; border:1px solid #2c2c2c; border-radius:8px;
+                padding:10px; white-space:pre-wrap; word-break:break-all;
+                max-height:220px; overflow:auto; display:none; }
 </style>
 </head>
 <body>
@@ -135,6 +141,8 @@
        next request. Anyone with access to this browser profile can read it.</p>
   </details>
   <div id="remoteStatus">No remote session.</div>
+  <div id="remoteDetail"></div>
+  <pre id="remoteDiag"></pre>
   <video id="remoteVideo" autoplay playsinline muted></video>
   <div class="dpad" id="remoteDpad">
     <span class="spacer"></span><button data-key="DPAD_UP">▲ Up</button><span class="spacer"></span>
@@ -432,10 +440,34 @@ function countdownText(iso) {
   var s = Math.max(0, Math.round(ms / 1000));
   return " (" + Math.floor(s / 60) + ":" + ("0" + (s % 60)).slice(-2) + " left)";
 }
+// Signalling/ICE/datachannel snapshot, kept on screen after the session
+// ends (cleanup does not clear it) so a failed connect stays diagnosable.
+function renderRemoteDetail() {
+  if (!remoteState) return;
+  var pc = remoteState.pc, ch = remoteState.channel;
+  var lines = [
+    "session: " + (remoteState.sessionId || "?") + "  status: " + remoteState.status,
+    "signaling: " + (pc ? pc.signalingState : "no pc") +
+      "  ice: " + (pc ? pc.iceConnectionState : "-") +
+      "  gathering: " + (pc ? pc.iceGatheringState : "-") +
+      "  connection: " + (pc ? pc.connectionState : "-"),
+    "datachannel: " + (ch ? ch.readyState : "none") +
+      "  answer: " + (remoteState.answerReceived ? "received" : "NOT received") +
+      "  device ICE: " + remoteState.deviceIceCount +
+      "  last device signal: " + remoteState.lastSignal,
+    "offer sent: " + (remoteState.offerSentAt
+        ? Math.round((Date.now() - remoteState.offerSentAt) / 1000) + "s ago" : "not yet") +
+      "  re-offered: " + (remoteState.reoffered ? "yes (once)" : "no") +
+      (remoteState.diagStep ? "  device step: " + remoteState.diagStep : "") +
+      (remoteState.endReason ? "  end reason: " + remoteState.endReason : "")
+  ];
+  $("remoteDetail").textContent = lines.join("\n");
+}
 function cleanupRemote() {
   if (!remoteState) return;
   remoteState.closing = true;
   if (remoteState.pollTimer) clearInterval(remoteState.pollTimer);
+  if (remoteState.reofferTimer) clearTimeout(remoteState.reofferTimer);
   if (remoteState.channel) { try { remoteState.channel.close(); } catch (e) {} }
   if (remoteState.pc) { try { remoteState.pc.close(); } catch (e) {} }
   remoteState = null;
@@ -444,6 +476,7 @@ function cleanupRemote() {
 }
 // Terminal state reached (denied/expired/ended): tear down, allow re-request.
 function finishRemote(message, isErr) {
+  renderRemoteDetail();               // final snapshot stays visible
   cleanupRemote();
   remoteStatus(message, isErr);
 }
@@ -469,8 +502,14 @@ function startRemote(deviceId, label, reason) {
     pc: null, channel: null, pollTimer: null, polling: false,
     lastSignalId: 0, canSignal: false, queuedSignals: [],
     queuedKeys: [], pendingIce: [], remoteDescSet: false,
-    expiresAt: null, sessionExpiresAt: null
+    expiresAt: null, sessionExpiresAt: null,
+    answerReceived: false, deviceIceCount: 0, lastSignal: "none",
+    endReason: null, diagStep: null,
+    offerSentAt: null, reoffered: false, reofferTimer: null
   };
+  $("remoteDetail").textContent = "";
+  $("remoteDiag").textContent = "";
+  $("remoteDiag").style.display = "none";
   $("remoteEnd").disabled = false;
   remoteStatus("Requesting control of " + label + "…");
   rpc("remote_admin_request", { p_device_id: deviceId, p_reason: reason || null })
@@ -496,7 +535,8 @@ function startRemote(deviceId, label, reason) {
 }
 
 function setupRemotePeer() {
-  var iceServers = [{ urls: "stun:stun.l.google.com:19302" }];
+  var iceServers = [{ urls: "stun:stun.l.google.com:19302" },
+                    { urls: "stun:stun1.l.google.com:19302" }];
   var turnUrl = $("turnUrl").value.trim();
   if (turnUrl) {
     iceServers.push({ urls: turnUrl,
@@ -509,6 +549,7 @@ function setupRemotePeer() {
   var channel = pc.createDataChannel("control");
   remoteState.channel = channel;
   channel.onopen = function () {
+    renderRemoteDetail();
     if (!remoteState) return;
     var queued = remoteState.queuedKeys;
     remoteState.queuedKeys = [];
@@ -517,6 +558,7 @@ function setupRemotePeer() {
       countdownText(remoteState.sessionExpiresAt) + ".");
   };
   channel.onclose = function () {
+    renderRemoteDetail();
     if (remoteState && !remoteState.closing) {
       remoteStatus("Control channel closed (" + remoteState.label + ").", true);
     }
@@ -535,7 +577,11 @@ function setupRemotePeer() {
       sdpMLineIndex: ev.candidate.sdpMLineIndex
     });
   };
+  pc.onsignalingstatechange = renderRemoteDetail;
+  pc.oniceconnectionstatechange = renderRemoteDetail;
+  pc.onicegatheringstatechange = renderRemoteDetail;
   pc.onconnectionstatechange = function () {
+    renderRemoteDetail();
     if (!remoteState) return;
     if (pc.connectionState === "failed" || pc.connectionState === "disconnected") {
       remoteStatus("Connection " + pc.connectionState + " (" + remoteState.label +
@@ -562,6 +608,37 @@ function queueRemoteSignal(kind, payload) {
 function sendRemoteSignal(kind, payload) {
   if (!remoteState || !remoteState.sessionId) return;
   var sessionId = remoteState.sessionId;
+  if (kind === "offer") {
+    remoteState.offerSentAt = Date.now();
+    renderRemoteDetail();
+    // No answer within 15 s of the (first) offer going out: ICE-restart
+    // and re-offer exactly once. Covers a lost/raced first offer on the
+    // TV; the TV answers a re-offer in stable state the same way.
+    if (!remoteState.reoffered && !remoteState.reofferTimer) {
+      remoteState.reofferTimer = setTimeout(function () {
+        if (!remoteState || remoteState.sessionId !== sessionId) return;
+        remoteState.reofferTimer = null;
+        if (remoteState.answerReceived || remoteState.reoffered || !remoteState.pc) return;
+        if (remoteState.status !== "allowed" && remoteState.status !== "active") return;
+        remoteState.reoffered = true;
+        remoteStatus("No answer in 15s — ICE restart + re-offer (once) to " +
+          remoteState.label + "…", true);
+        renderRemoteDetail();
+        var pc = remoteState.pc;
+        pc.createOffer({ iceRestart: true })
+          .then(function (offer) { return pc.setLocalDescription(offer); })
+          .then(function () {
+            if (remoteState && remoteState.sessionId === sessionId) {
+              sendRemoteSignal("offer",
+                { sdp: pc.localDescription.sdp, type: pc.localDescription.type });
+            }
+          })
+          .catch(function (e) {
+            remoteStatus("Re-offer failed: " + (e.message || e), true);
+          });
+      }, 15000);
+    }
+  }
   rpc("remote_admin_signal", { p_session_id: sessionId, p_kind: kind, p_payload: payload })
     .catch(function (e) {
       if (remoteState && remoteState.sessionId === sessionId) {
@@ -593,6 +670,7 @@ function pollRemote() {
         applyRemoteSignal(sig);
       });
       if (!remoteState) return;                  // 'end' signal tore it down
+      renderRemoteDetail();
       if (res.status === "pending") {
         remoteStatus("Waiting for Allow on " + remoteState.label + "…" +
           countdownText(res.expires_at) + ".");
@@ -610,7 +688,11 @@ function pollRemote() {
       } else if (res.status === "expired") {
         finishRemote("Expired (" + remoteState.label + "). You can request again.", true);
       } else if (res.status === "ended") {
-        finishRemote("Session ended (" + remoteState.label + "). You can request again.", false);
+        finishRemote("Session ended (" + remoteState.label + ")" +
+          (remoteState.endReason
+            ? " — end reason: " + remoteState.endReason
+            : " — no end-reason signal received") +
+          ". You can request again.", false);
       }
     })
     .catch(function (e) {
@@ -625,7 +707,14 @@ function applyRemoteSignal(sig) {
   if (!remoteState || !remoteState.pc) return;
   var pc = remoteState.pc;
   var payload = sig.payload || {};
+  remoteState.lastSignal = sig.kind + " #" + sig.id;
   if (sig.kind === "answer" && payload.sdp) {
+    remoteState.answerReceived = true;
+    if (remoteState.reofferTimer) {
+      clearTimeout(remoteState.reofferTimer);
+      remoteState.reofferTimer = null;
+    }
+    renderRemoteDetail();
     pc.setRemoteDescription({ type: payload.type || "answer", sdp: payload.sdp })
       .then(function () {
         if (!remoteState) return;
@@ -636,15 +725,34 @@ function applyRemoteSignal(sig) {
       })
       .catch(function (e) { remoteStatus("Bad answer from TV: " + (e.message || e), true); });
   } else if (sig.kind === "ice" && payload.candidate) {
+    remoteState.deviceIceCount++;
+    renderRemoteDetail();
     var cand = { candidate: payload.candidate,
                  sdpMid: payload.sdpMid,
                  sdpMLineIndex: payload.sdpMLineIndex };
     if (remoteState.remoteDescSet) pc.addIceCandidate(cand).catch(function () {});
     else remoteState.pendingIce.push(cand);
+  } else if (sig.kind === "control" && payload.diag) {
+    // Device diagnostic trail (TV sends it as 'control' + diag payload:
+    // the SQL kind allowlist has no 'diag' kind). Shown verbatim,
+    // one breadcrumb per line; stays up after the session ends.
+    remoteState.diagStep = payload.step || null;
+    var diag = $("remoteDiag");
+    diag.style.display = "block";
+    diag.textContent = "device diag" +
+      (payload.step ? " (" + payload.step + ")" : "") +
+      (payload.detail ? " detail: " + payload.detail : "") + "\n" +
+      String(payload.diag).split(",").join("\n");
+    renderRemoteDetail();
   } else if (sig.kind === "end") {
-    finishRemote("Session ended on " + remoteState.label + ". You can request again.", false);
+    remoteState.endReason = payload.reason || "(no reason in end signal)";
+    finishRemote("Session ended on " + remoteState.label +
+      " — end reason: " + remoteState.endReason +
+      (payload.detail ? " (" + payload.detail + ")" : "") +
+      ". You can request again.", false);
+  } else {
+    renderRemoteDetail();
   }
-  // 'control' from the device: no admin-side action in the prototype.
 }
 
 function sendRemoteKey(key) {
