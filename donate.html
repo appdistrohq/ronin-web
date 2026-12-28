@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Ronin — Donate</title>
+<title>Ronin — Renew</title>
 <style>
 body{margin:0;background:#0a0a0a;color:#fff;font-family:system-ui,sans-serif;display:flex;min-height:100vh;align-items:center;justify-content:center}
 .card{background:#161616;border:1px solid #2a2a2a;border-radius:20px;padding:32px 28px;max-width:440px;width:calc(100% - 40px);text-align:center}
@@ -13,18 +13,18 @@ button.ghost{background:#262626}.note{font-size:14px;color:#888}
 </style></head><body>
 <div class="card">
 <h1>RONIN</h1>
-<p class="big" id="amountLine">Send your donation to</p>
+<p class="big" id="amountLine">Send to</p>
 <p class="email" id="email">getronin@proton.me</p>
 <p id="memoLine">Add your username in the memo/message.</p>
 <button onclick="copyText('getronin@proton.me',this)">Copy email</button>
 <button class="ghost" id="copyUser" style="display:none" onclick="copyText(user,this)">Copy username</button>
-<p class="note">Renewal is applied once your donation is received.</p>
+<p class="note">Renewal is applied once received.</p>
 </div>
 <script>
 const q=new URLSearchParams(location.search);
 const amount=(q.get('amount')||'').replace(/[^0-9]/g,'');
 const user=(q.get('user')||'').slice(0,80);
-if(amount)document.getElementById('amountLine').innerHTML='Send a <span class="red"><b>'+amount+' donation</b></span> to';
+if(amount)document.getElementById('amountLine').innerHTML='Send <span class="red"><b>'+amount+'</b></span> to';
 if(user){document.getElementById('memoLine').textContent='Add your username ('+user+') in the memo/message.';
 document.getElementById('copyUser').style.display='inline-block';}
 function copyText(t,btn){navigator.clipboard&&navigator.clipboard.writeText(t).then(()=>{const o=btn.textContent;btn.textContent='Copied';setTimeout(()=>btn.textContent=o,1500);});}
