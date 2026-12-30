@@ -124,6 +124,35 @@
   <button class="ghost" id="refreshRenew">Refresh renew requests</button>
 
 
+  <h2>Renew amounts</h2>
+  <p class="muted">Amounts shown in the apps' renew screen. Ronin rows are
+     connections 1-5; Wicked is fixed 2 connections. Save applies without
+     an app update (apps fetch on opening Renew, cache last seen).</p>
+  <div id="amountsStatus" class="muted">Loading…</div>
+  <div id="amountsGrid"></div>
+  <button id="saveAmounts">Save amounts</button>
+  <button class="ghost" id="refreshAmounts">Reload amounts</button>
+
+  <h2>Announcement</h2>
+  <p class="muted">Pop-up shown on app open (below update + expiry
+     prompts, never during playback). Users dismiss it once per
+     message; editing the text or switching it back on shows it again.
+     Applies without an app update.</p>
+  <div id="announceStatus" class="muted">Loading…</div>
+  <p><input id="announceTitle" type="text" maxlength="200"
+     placeholder="Title" style="width:90%"></p>
+  <p><textarea id="announceBody" rows="4" maxlength="2000"
+     placeholder="Message" style="width:90%"></textarea></p>
+  <p><label><input id="announceEnabled" type="checkbox"> Enabled</label>
+     &nbsp; Style:
+     <select id="announceStyle">
+       <option value="popup">Pop-up</option>
+       <option value="banner">Banner</option>
+       <option value="both">Both</option>
+     </select></p>
+  <button id="saveAnnounce">Save announcement</button>
+  <button class="ghost" id="refreshAnnounce">Reload announcement</button>
+
   <h2>Downloads (GitHub, current files)</h2>
   <div id="downloads" class="muted">Loading…</div>
 </div>
@@ -196,6 +225,8 @@ function showMain() {
   loadPresence();
   loadLimits();
   loadRenew();
+  loadAmounts();
+  loadAnnounce();
   loadDownloads();
   setInterval(loadPresence, 30000);
   setInterval(loadRenew, 60000);
@@ -319,6 +350,100 @@ function rpc(name, body) {
       return res.j;
     });
 }
+
+// Renew amounts remote config (RENEW_AMOUNTS_CONFIG_SQL.sql): public read,
+// admin-write RPC. Loaded on sign-in + manual reload only, so the 60 s
+// renew refresh never wipes an unsaved edit.
+var AMOUNT_TERMS = [1, 3, 6, 12];
+function amountInput(id, val) {
+  return '<input id="' + id + '" type="number" min="0" max="10000" step="1" ' +
+    'value="' + esc(val) + '" style="width:64px">';
+}
+function loadAmounts() {
+  $("amountsStatus").textContent = "Loading…";
+  fetch(cfg.url + "/rest/v1/renew_amounts_config?select=amounts,updated_at&id=eq.1", {
+    headers: { "apikey": cfg.anon, "Authorization": "Bearer " + token }
+  }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
+    .then(function (res) {
+      if (!res.ok || !Array.isArray(res.j) || !res.j.length) {
+        throw new Error((res.j && res.j.message) || "No amounts row — run RENEW_AMOUNTS_CONFIG_SQL.sql");
+      }
+      var a = res.j[0].amounts;
+      var html = "<table><thead><tr><th></th><th>1 conn</th><th>2</th><th>3</th>" +
+        "<th>4</th><th>5</th><th>Wicked (2)</th></tr></thead><tbody>";
+      AMOUNT_TERMS.forEach(function (m) {
+        html += "<tr><td>" + m + (m === 1 ? " month" : " months") + "</td>";
+        for (var c = 1; c <= 5; c++) {
+          html += "<td>" + amountInput("amt_r_" + m + "_" + c, a.ronin[m][c - 1]) + "</td>";
+        }
+        html += "<td>" + amountInput("amt_w_" + m, a.wicked[m]) + "</td></tr>";
+      });
+      $("amountsGrid").innerHTML = html + "</tbody></table>";
+      $("amountsStatus").textContent = "Updated " + ago(res.j[0].updated_at);
+    })
+    .catch(function (e) { $("amountsStatus").textContent = String(e.message || e); });
+}
+$("refreshAmounts").onclick = loadAmounts;
+$("saveAmounts").onclick = function () {
+  var amounts = { ronin: {}, wicked: {} };
+  for (var i = 0; i < AMOUNT_TERMS.length; i++) {
+    var m = AMOUNT_TERMS[i];
+    amounts.ronin[m] = [];
+    for (var c = 1; c <= 5; c++) {
+      var v = parseInt($("amt_r_" + m + "_" + c).value, 10);
+      if (isNaN(v) || v < 0 || v > 10000) { $("amountsStatus").textContent = "Bad amount: Ronin " + m + "mo " + c + " conn"; return; }
+      amounts.ronin[m].push(v);
+    }
+    var w = parseInt($("amt_w_" + m).value, 10);
+    if (isNaN(w) || w < 0 || w > 10000) { $("amountsStatus").textContent = "Bad amount: Wicked " + m + "mo"; return; }
+    amounts.wicked[m] = w;
+  }
+  $("amountsStatus").textContent = "Saving…";
+  rpc("renew_amounts_admin_set", { p_amounts: amounts })
+    .then(function () { $("amountsStatus").textContent = "Saved — apps pick it up on next Renew open."; loadAmounts(); })
+    .catch(function (e) { $("amountsStatus").textContent = String(e.message || e); });
+};
+
+// Announcement remote config (ANNOUNCEMENT_CONFIG_SQL.sql): public read,
+// admin-write RPC. Loaded on sign-in + manual reload only.
+function loadAnnounce() {
+  $("announceStatus").textContent = "Loading…";
+  fetch(cfg.url + "/rest/v1/announcement_config?select=version,title,body,enabled,style,updated_at&id=eq.1", {
+    headers: { "apikey": cfg.anon, "Authorization": "Bearer " + token }
+  }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
+    .then(function (res) {
+      if (!res.ok || !Array.isArray(res.j) || !res.j.length) {
+        throw new Error((res.j && res.j.message) || "No announcement row — run ANNOUNCEMENT_CONFIG_SQL.sql");
+      }
+      var a = res.j[0];
+      $("announceTitle").value = a.title || "";
+      $("announceBody").value = a.body || "";
+      $("announceEnabled").checked = !!a.enabled;
+      $("announceStyle").value = a.style || "popup";
+      $("announceStatus").textContent = (a.enabled ? "Enabled" : "Disabled") +
+        " · " + (a.style || "popup") + " · version " + a.version + " · updated " + ago(a.updated_at);
+    })
+    .catch(function (e) { $("announceStatus").textContent = String(e.message || e); });
+}
+$("refreshAnnounce").onclick = loadAnnounce;
+$("saveAnnounce").onclick = function () {
+  var title = $("announceTitle").value.trim();
+  var body = $("announceBody").value.trim();
+  var enabled = $("announceEnabled").checked;
+  if (enabled && !title && !body) {
+    $("announceStatus").textContent = "Add a title or message before enabling.";
+    return;
+  }
+  $("announceStatus").textContent = "Saving…";
+  rpc("announcement_admin_set", { p_title: title, p_body: body, p_enabled: enabled,
+      p_style: $("announceStyle").value })
+    .then(function () {
+      $("announceStatus").textContent = "Saved — apps show it on next open.";
+      loadAnnounce();
+    })
+    .catch(function (e) { $("announceStatus").textContent = String(e.message || e); });
+};
+
 function loadLimits() {
   $("limitStatus").textContent = "Loading…";
   rpc("playback_admin_list_limits")
