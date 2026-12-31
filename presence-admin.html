@@ -10,8 +10,8 @@
   (PRESENCE_IP_SQL.sql: cf-connecting-ip in presence_beat) — same IP
   usually = same household; VPN/CGNAT can merge strangers, dynamic
   ISP addresses move households. IPs are Rob-only via RLS.
-  Open it in any browser. It asks for the Supabase URL + anon (publishable)
-  key once and remembers them in this browser's localStorage, then signs in
+  Open it in any browser. Supabase URL + anon (publishable) key are baked in as
+  defaults (localStorage overrides them if set), then it signs in
   with Rob's Ronin account email + password — RLS only lets that account
   read app_presence (see PRESENCE_SQL.sql; replace the email there first).
   NEVER paste the service_role key here.
@@ -194,8 +194,8 @@
 "use strict";
 var $ = function (id) { return document.getElementById(id); };
 var cfg = {
-  url: localStorage.getItem("roninPresenceUrl") || "",
-  anon: localStorage.getItem("roninPresenceAnon") || "",
+  url: localStorage.getItem("roninPresenceUrl") || "https://ctluakbpzyknlrwokreo.supabase.co",
+  anon: localStorage.getItem("roninPresenceAnon") || "sb_publishable_e5_mN-HJFGYFgViGw5gUXA_jER0Fcb1",
   email: localStorage.getItem("roninPresenceEmail") || ""
 };
 var token = sessionStorage.getItem("roninPresenceToken") || "";
