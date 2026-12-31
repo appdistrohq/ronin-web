@@ -134,10 +134,14 @@
   <button class="ghost" id="refreshAmounts">Reload amounts</button>
 
   <h2>Announcement</h2>
-  <p class="muted">Pop-up shown on app open (below update + expiry
+  <p class="muted">Pop-up / banner shown on app open (below update + expiry
      prompts, never during playback). Users dismiss it once per
-     message; editing the text or switching it back on shows it again.
-     Applies without an app update.</p>
+     message; editing the text, audience or targets, or switching it
+     back on shows it again. Applies without an app update.
+     Audience: everyone, specific Ronin account usernames, or
+     specific devices (tick them below — the list is the presence
+     devices above). Targeted messages are only ever sent to their
+     audience.</p>
   <div id="announceStatus" class="muted">Loading…</div>
   <p><input id="announceTitle" type="text" maxlength="200"
      placeholder="Title" style="width:90%"></p>
@@ -149,9 +153,38 @@
        <option value="popup">Pop-up</option>
        <option value="banner">Banner</option>
        <option value="both">Both</option>
+     </select>
+     &nbsp; Audience:
+     <select id="announceAudience">
+       <option value="all">Everyone</option>
+       <option value="accounts">Specific accounts</option>
+       <option value="devices">Specific devices</option>
      </select></p>
+  <div id="announceAccountsBox" style="display:none">
+    <label>Ronin account usernames (one per line, or comma separated)</label>
+    <textarea id="announceUsernames" rows="3" style="width:90%"
+      placeholder="username1&#10;username2"></textarea>
+  </div>
+  <div id="announceDevicesBox" style="display:none">
+    <label>Devices (from the presence list above)</label>
+    <div id="announceDeviceList" class="muted">Loading devices…</div>
+  </div>
   <button id="saveAnnounce">Save announcement</button>
   <button class="ghost" id="refreshAnnounce">Reload announcement</button>
+
+
+  <h2>Rails</h2>
+  <p class="muted">Curated MDBList rails in the TV apps. Home = rotating
+     pool (7 show per launch; pinned always show). Movies = landing
+     rails (pinned lead, rest rotate; same Group merges feeds into one
+     rail). Kids = all enabled, in order. User/slug = the public list
+     at mdblist.com/lists/USER/SLUG. Save applies without an app update
+     (apps fetch on rail refresh, cache last seen).</p>
+  <div id="railsStatus" class="muted">Loading…</div>
+  <div id="railsGrid" style="overflow-x:auto"></div>
+  <button class="ghost" id="addRail">Add rail</button>
+  <button id="saveRails">Save rails</button>
+  <button class="ghost" id="refreshRails">Reload rails</button>
 
   <h2>Downloads (GitHub, current files)</h2>
   <div id="downloads" class="muted">Loading…</div>
@@ -227,6 +260,7 @@ function showMain() {
   loadRenew();
   loadAmounts();
   loadAnnounce();
+  loadRails();
   loadDownloads();
   setInterval(loadPresence, 30000);
   setInterval(loadRenew, 60000);
@@ -273,6 +307,14 @@ function rowHtml(r, now) {
 }
 function render(rows) {
   lastRows = rows;
+  // Keep the announcement device picker in step (ticks preserved).
+  if ($("announceAudience").value === "devices") {
+    var ticked = Array.prototype.map.call(
+      document.querySelectorAll(".announceDevice:checked"),
+      function (c) { return c.value; });
+    if (ticked.length) announceTargetDevices = ticked;
+    renderAnnounceDevices();
+  }
   var now = Date.now();
   function isOn(r) { return now - Date.parse(r.updated_at) < 180000; }
   var online = rows.filter(isOn);
@@ -404,24 +446,47 @@ $("saveAmounts").onclick = function () {
     .catch(function (e) { $("amountsStatus").textContent = String(e.message || e); });
 };
 
-// Announcement remote config (ANNOUNCEMENT_CONFIG_SQL.sql): public read,
-// admin-write RPC. Loaded on sign-in + manual reload only.
+// Announcement remote config (ANNOUNCEMENT_CONFIG_SQL.sql): admin
+// read/write RPCs only (the table is not client-readable, so a
+// targeted message never leaks). Loaded on sign-in + manual reload.
+var announceTargetDevices = [];
+function announceAudienceUi() {
+  var aud = $("announceAudience").value;
+  $("announceAccountsBox").style.display = aud === "accounts" ? "" : "none";
+  $("announceDevicesBox").style.display = aud === "devices" ? "" : "none";
+  if (aud === "devices") renderAnnounceDevices();
+}
+$("announceAudience").onchange = announceAudienceUi;
+function renderAnnounceDevices() {
+  var box = $("announceDeviceList");
+  if (!lastRows.length) { box.textContent = "No devices seen yet."; return; }
+  var now = Date.now();
+  box.innerHTML = lastRows.map(function (r) {
+    var on = now - Date.parse(r.updated_at) < 180000;
+    var checked = announceTargetDevices.indexOf(r.device_id) !== -1 ? " checked" : "";
+    return '<label style="display:block;color:#eee">' +
+      '<input type="checkbox" class="announceDevice" value="' + esc(r.device_id) + '"' + checked + "> " +
+      esc(r.account_label || "—") + " · " + esc(r.app) + " · " +
+      esc(r.device_model || "?") + " · " + (on ? "online" : "last seen " + ago(r.updated_at)) +
+      "</label>";
+  }).join("");
+}
 function loadAnnounce() {
   $("announceStatus").textContent = "Loading…";
-  fetch(cfg.url + "/rest/v1/announcement_config?select=version,title,body,enabled,style,updated_at&id=eq.1", {
-    headers: { "apikey": cfg.anon, "Authorization": "Bearer " + token }
-  }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
-    .then(function (res) {
-      if (!res.ok || !Array.isArray(res.j) || !res.j.length) {
-        throw new Error((res.j && res.j.message) || "No announcement row — run ANNOUNCEMENT_CONFIG_SQL.sql");
-      }
-      var a = res.j[0];
+  rpc("announcement_admin_get")
+    .then(function (a) {
+      if (!a) throw new Error("No announcement row — run ANNOUNCEMENT_CONFIG_SQL.sql");
       $("announceTitle").value = a.title || "";
       $("announceBody").value = a.body || "";
       $("announceEnabled").checked = !!a.enabled;
       $("announceStyle").value = a.style || "popup";
+      $("announceAudience").value = a.audience || "all";
+      $("announceUsernames").value = (a.target_usernames || []).join("\n");
+      announceTargetDevices = a.target_device_ids || [];
+      announceAudienceUi();
       $("announceStatus").textContent = (a.enabled ? "Enabled" : "Disabled") +
-        " · " + (a.style || "popup") + " · version " + a.version + " · updated " + ago(a.updated_at);
+        " · " + (a.style || "popup") + " · " + (a.audience || "all") +
+        " · version " + a.version + " · updated " + ago(a.updated_at);
     })
     .catch(function (e) { $("announceStatus").textContent = String(e.message || e); });
 }
@@ -434,9 +499,25 @@ $("saveAnnounce").onclick = function () {
     $("announceStatus").textContent = "Add a title or message before enabling.";
     return;
   }
+  var audience = $("announceAudience").value;
+  var usernames = $("announceUsernames").value.split(/[\n,]+/)
+    .map(function (u) { return u.trim().toLowerCase(); })
+    .filter(function (u) { return u; });
+  var deviceIds = Array.prototype.map.call(
+    document.querySelectorAll(".announceDevice:checked"),
+    function (c) { return c.value; });
+  if (enabled && audience === "accounts" && !usernames.length) {
+    $("announceStatus").textContent = "Add at least one account username.";
+    return;
+  }
+  if (enabled && audience === "devices" && !deviceIds.length) {
+    $("announceStatus").textContent = "Tick at least one device.";
+    return;
+  }
   $("announceStatus").textContent = "Saving…";
   rpc("announcement_admin_set", { p_title: title, p_body: body, p_enabled: enabled,
-      p_style: $("announceStyle").value })
+      p_style: $("announceStyle").value, p_audience: audience,
+      p_usernames: usernames, p_device_ids: deviceIds })
     .then(function () {
       $("announceStatus").textContent = "Saved — apps show it on next open.";
       loadAnnounce();
@@ -565,6 +646,138 @@ $("renewRows").onclick = function (ev) {
       status.textContent = String(e.message || e);
       status.className = "rowStatus err";
     });
+};
+
+
+// Remote rails config (RAILS_CONFIG_SQL.sql): public read, admin-write
+// RPC. Loaded on sign-in + manual reload only, so refresh timers never
+// wipe unsaved edits. Row order in the table = display order per
+// surface; Save renumbers "order" within each surface.
+var railsData = [];
+var RAIL_SURFACES = ["home", "movies", "kids"];
+function railRowHtml(r, i) {
+  function inp(cls, val, w, ph) {
+    return '<input class="' + cls + '" value="' + esc(val) + '" placeholder="' + ph +
+      '" style="width:' + w + 'px;padding:5px 7px">';
+  }
+  function chk(cls, on) {
+    return '<input type="checkbox" class="' + cls + '"' + (on ? " checked" : "") + ">";
+  }
+  var surfaceOpts = RAIL_SURFACES.map(function (sf) {
+    return '<option value="' + sf + '"' + (r.surface === sf ? " selected" : "") + ">" + sf + "</option>";
+  }).join("");
+  return '<tr data-i="' + i + '">' +
+    "<td>" + inp("railTitle", r.title || "", 190, "Title") + "</td>" +
+    "<td>" + inp("railUser", r.user || "", 110, "MDBList user") + "</td>" +
+    "<td>" + inp("railSlug", r.slug || "", 210, "list-slug") + "</td>" +
+    '<td><select class="railSurface">' + surfaceOpts + "</select></td>" +
+    "<td>" + inp("railGroup", r.group || "", 110, "group (movies)") + "</td>" +
+    "<td>" + chk("railSeries", !!r.series) + "</td>" +
+    "<td>" + chk("railEnabled", r.enabled !== false) + "</td>" +
+    "<td>" + chk("railPinned", !!r.pinned) + "</td>" +
+    '<td style="white-space:nowrap">' +
+      '<button class="ghost railUp" style="margin:0;padding:4px 10px">↑</button> ' +
+      '<button class="ghost railDown" style="margin:0;padding:4px 10px">↓</button> ' +
+      '<button class="ghost railRemove" style="margin:0;padding:4px 10px">Remove</button>' +
+    "</td></tr>";
+}
+function renderRails() {
+  var html = "<table><thead><tr><th>Title</th><th>User</th><th>Slug</th>" +
+    "<th>Surface</th><th>Group</th><th>Series</th><th>On</th><th>Pinned</th><th></th>" +
+    "</tr></thead><tbody>" +
+    railsData.map(railRowHtml).join("") + "</tbody></table>";
+  $("railsGrid").innerHTML = html;
+}
+// Read the table back into railsData (edits live in the inputs).
+function collectRails() {
+  var rows = document.querySelectorAll("#railsGrid tbody tr");
+  var out = [];
+  rows.forEach(function (tr) {
+    function v(cls) { var el = tr.querySelector("." + cls); return el ? el.value.trim() : ""; }
+    function c(cls) { var el = tr.querySelector("." + cls); return !!(el && el.checked); }
+    out.push({
+      title: v("railTitle"), user: v("railUser"),
+      slug: v("railSlug").replace(/^\/+|\/+$/g, ""),
+      surface: v("railSurface") || "home", group: v("railGroup"),
+      series: c("railSeries"), enabled: c("railEnabled"), pinned: c("railPinned"),
+      order: 0
+    });
+  });
+  // Renumber order within each surface, in table order.
+  var counters = {};
+  out.forEach(function (r) {
+    counters[r.surface] = counters[r.surface] || 0;
+    r.order = counters[r.surface]++;
+  });
+  return out;
+}
+function loadRails() {
+  $("railsStatus").textContent = "Loading…";
+  fetch(cfg.url + "/rest/v1/rails_config?select=rails,updated_at&id=eq.1", {
+    headers: { "apikey": cfg.anon, "Authorization": "Bearer " + token }
+  }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
+    .then(function (res) {
+      if (!res.ok || !Array.isArray(res.j) || !res.j.length) {
+        throw new Error((res.j && res.j.message) || "No rails row — run RAILS_CONFIG_SQL.sql");
+      }
+      railsData = (res.j[0].rails || []).slice().sort(function (a, b) {
+        var sa = RAIL_SURFACES.indexOf(a.surface), sb = RAIL_SURFACES.indexOf(b.surface);
+        if (sa !== sb) return sa - sb;
+        return (a.order || 0) - (b.order || 0);
+      });
+      renderRails();
+      $("railsStatus").textContent = railsData.length + " rails · updated " + ago(res.j[0].updated_at);
+    })
+    .catch(function (e) { $("railsStatus").textContent = String(e.message || e); });
+}
+$("refreshRails").onclick = loadRails;
+$("addRail").onclick = function () {
+  railsData = collectRails();
+  railsData.push({ title: "", user: "", slug: "", surface: "home", group: "",
+    series: false, enabled: true, pinned: false, order: 0 });
+  renderRails();
+};
+$("railsGrid").onclick = function (ev) {
+  var btn = ev.target;
+  if (!btn.classList) return;
+  var tr = btn.closest ? btn.closest("tr") : null;
+  if (!tr) return;
+  var i = parseInt(tr.getAttribute("data-i"), 10);
+  railsData = collectRails();
+  if (btn.classList.contains("railRemove")) {
+    railsData.splice(i, 1);
+  } else if (btn.classList.contains("railUp") || btn.classList.contains("railDown")) {
+    var dir = btn.classList.contains("railUp") ? -1 : 1;
+    // Swap with the nearest row of the same surface in that direction.
+    var j = i + dir;
+    while (j >= 0 && j < railsData.length && railsData[j].surface !== railsData[i].surface) j += dir;
+    if (j < 0 || j >= railsData.length) return;
+    var tmp = railsData[i]; railsData[i] = railsData[j]; railsData[j] = tmp;
+  } else {
+    return;
+  }
+  renderRails();
+};
+$("saveRails").onclick = function () {
+  var rails = collectRails();
+  for (var i = 0; i < rails.length; i++) {
+    var r = rails[i];
+    if (!r.title || r.title.length > 80) { $("railsStatus").textContent = "Rail " + (i + 1) + ": title must be 1-80 chars"; return; }
+    if (!/^[A-Za-z0-9._-]{1,64}$/.test(r.user)) { $("railsStatus").textContent = "Rail " + (i + 1) + " (" + r.title + "): bad MDBList user"; return; }
+    if (!/^[A-Za-z0-9._\/-]{1,128}$/.test(r.slug) || r.slug.indexOf("..") !== -1 || r.slug.indexOf("//") !== -1) {
+      $("railsStatus").textContent = "Rail " + (i + 1) + " (" + r.title + "): bad slug"; return;
+    }
+    if (r.group && !/^[A-Za-z0-9._\/-]{1,128}$/.test(r.group)) {
+      $("railsStatus").textContent = "Rail " + (i + 1) + " (" + r.title + "): bad group"; return;
+    }
+  }
+  $("railsStatus").textContent = "Saving…";
+  rpc("rails_admin_set", { p_rails: rails })
+    .then(function () {
+      $("railsStatus").textContent = "Saved — apps pick it up on next rail refresh.";
+      loadRails();
+    })
+    .catch(function (e) { $("railsStatus").textContent = String(e.message || e); });
 };
 
 function loadDownloads() {
