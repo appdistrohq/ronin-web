@@ -138,9 +138,9 @@
      prompts, never during playback). Users dismiss it once per
      message; editing the text, audience or targets, or switching it
      back on shows it again. Applies without an app update.
-     Audience: everyone, specific Ronin account usernames, or
-     specific devices (tick them below — the list is the presence
-     devices above). Targeted messages are only ever sent to their
+     Audience: everyone, specific Ronin accounts, or specific
+     devices (pick them from the drop-downs below — the lists come
+     from the presence devices above). Targeted messages are only ever sent to their
      audience.</p>
   <div id="announceStatus" class="muted">Loading…</div>
   <p><input id="announceTitle" type="text" maxlength="200"
@@ -161,13 +161,20 @@
        <option value="devices">Specific devices</option>
      </select></p>
   <div id="announceAccountsBox" style="display:none">
-    <label>Ronin account usernames (one per line, or comma separated)</label>
-    <textarea id="announceUsernames" rows="3" style="width:90%"
-      placeholder="username1&#10;username2"></textarea>
+    <label>Ronin accounts (from the presence list above)</label><br>
+    <select id="announceUserPick" style="max-width:90%">
+      <option value="">Loading users…</option>
+    </select>
+    <button class="ghost" id="announceUserAdd">Add</button>
+    <div id="announceUserList" class="muted">None selected.</div>
   </div>
   <div id="announceDevicesBox" style="display:none">
-    <label>Devices (from the presence list above)</label>
-    <div id="announceDeviceList" class="muted">Loading devices…</div>
+    <label>Devices (from the presence list above)</label><br>
+    <select id="announceDevicePick" style="max-width:90%">
+      <option value="">Loading devices…</option>
+    </select>
+    <button class="ghost" id="announceDeviceAdd">Add</button>
+    <div id="announceDeviceList" class="muted">None selected.</div>
   </div>
   <button id="saveAnnounce">Save announcement</button>
   <button class="ghost" id="refreshAnnounce">Reload announcement</button>
@@ -181,6 +188,16 @@
      at mdblist.com/lists/USER/SLUG. Save applies without an app update
      (apps fetch on rail refresh, cache last seen).</p>
   <div id="railsStatus" class="muted">Loading…</div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;margin:10px 0">
+    <input id="railLink" placeholder="Paste MDBList link — mdblist.com/lists/USER/SLUG"
+      style="flex:1;min-width:280px;padding:8px 10px">
+    <select id="railLinkSurface">
+      <option value="home">home</option>
+      <option value="movies">movies</option>
+      <option value="kids">kids</option>
+    </select>
+    <button id="addRailLink">Add rail from link</button>
+  </div>
   <div id="railsGrid" style="overflow-x:auto"></div>
   <button class="ghost" id="addRail">Add rail</button>
   <button id="saveRails">Save rails</button>
@@ -307,14 +324,9 @@ function rowHtml(r, now) {
 }
 function render(rows) {
   lastRows = rows;
-  // Keep the announcement device picker in step (ticks preserved).
-  if ($("announceAudience").value === "devices") {
-    var ticked = Array.prototype.map.call(
-      document.querySelectorAll(".announceDevice:checked"),
-      function (c) { return c.value; });
-    if (ticked.length) announceTargetDevices = ticked;
-    renderAnnounceDevices();
-  }
+  // Keep the announcement user/device drop-downs in step with
+  // presence (already-picked targets are kept in their own lists).
+  renderAnnouncePickers();
   var now = Date.now();
   function isOn(r) { return now - Date.parse(r.updated_at) < 180000; }
   var online = rows.filter(isOn);
@@ -449,28 +461,79 @@ $("saveAmounts").onclick = function () {
 // Announcement remote config (ANNOUNCEMENT_CONFIG_SQL.sql): admin
 // read/write RPCs only (the table is not client-readable, so a
 // targeted message never leaks). Loaded on sign-in + manual reload.
+var announceTargetUsers = [];
 var announceTargetDevices = [];
 function announceAudienceUi() {
   var aud = $("announceAudience").value;
   $("announceAccountsBox").style.display = aud === "accounts" ? "" : "none";
   $("announceDevicesBox").style.display = aud === "devices" ? "" : "none";
-  if (aud === "devices") renderAnnounceDevices();
+  renderAnnouncePickers();
 }
 $("announceAudience").onchange = announceAudienceUi;
-function renderAnnounceDevices() {
-  var box = $("announceDeviceList");
-  if (!lastRows.length) { box.textContent = "No devices seen yet."; return; }
-  var now = Date.now();
-  box.innerHTML = lastRows.map(function (r) {
-    var on = now - Date.parse(r.updated_at) < 180000;
-    var checked = announceTargetDevices.indexOf(r.device_id) !== -1 ? " checked" : "";
-    return '<label style="display:block;color:#eee">' +
-      '<input type="checkbox" class="announceDevice" value="' + esc(r.device_id) + '"' + checked + "> " +
-      esc(r.account_label || "—") + " · " + esc(r.app) + " · " +
-      esc(r.device_model || "?") + " · " + (on ? "online" : "last seen " + ago(r.updated_at)) +
-      "</label>";
-  }).join("");
+function announceDeviceLabel(r) {
+  var on = Date.now() - Date.parse(r.updated_at) < 180000;
+  return (r.account_label || "—") + " · " + (r.app || "?") + " · " +
+    (r.device_model || "?") + " · " +
+    (on ? "online" : "last seen " + ago(r.updated_at));
 }
+function renderAnnouncePicked(listId, targets, labelFor, removeFn) {
+  var box = $(listId);
+  if (!targets.length) { box.textContent = "None selected."; return; }
+  box.innerHTML = targets.map(function (t, i) {
+    return '<span style="display:inline-block;margin:4px 6px 0 0;padding:4px 10px;' +
+      'border:1px solid #555;border-radius:999px;color:#eee">' + esc(labelFor(t)) +
+      ' <a href="#" data-i="' + i + '" style="color:#e88;text-decoration:none">✕</a></span>';
+  }).join("");
+  Array.prototype.forEach.call(box.querySelectorAll("a"), function (a) {
+    a.onclick = function (e) {
+      e.preventDefault();
+      targets.splice(Number(a.getAttribute("data-i")), 1);
+      removeFn();
+    };
+  });
+}
+function renderAnnouncePickers() {
+  // Users: distinct account labels from presence, sorted.
+  var seen = {}, users = [];
+  lastRows.forEach(function (r) {
+    var u = (r.account_label || "").trim();
+    if (u && !seen[u.toLowerCase()]) { seen[u.toLowerCase()] = 1; users.push(u); }
+  });
+  users.sort(function (a, b) { return a.toLowerCase() < b.toLowerCase() ? -1 : 1; });
+  var userPick = $("announceUserPick"), keepUser = userPick.value;
+  userPick.innerHTML = users.length
+    ? '<option value="">Pick a user…</option>' + users.map(function (u) {
+        return '<option value="' + esc(u.toLowerCase()) + '">' + esc(u) + "</option>";
+      }).join("")
+    : '<option value="">No users seen yet</option>';
+  userPick.value = keepUser;
+  // Devices: every presence row, most recent first (load order).
+  var devicePick = $("announceDevicePick"), keepDevice = devicePick.value;
+  devicePick.innerHTML = lastRows.length
+    ? '<option value="">Pick a device…</option>' + lastRows.map(function (r) {
+        return '<option value="' + esc(r.device_id) + '">' +
+          esc(announceDeviceLabel(r)) + "</option>";
+      }).join("")
+    : '<option value="">No devices seen yet</option>';
+  devicePick.value = keepDevice;
+  renderAnnouncePicked("announceUserList", announceTargetUsers,
+    function (u) { return u; }, renderAnnouncePickers);
+  renderAnnouncePicked("announceDeviceList", announceTargetDevices,
+    function (id) {
+      var r = lastRows.filter(function (x) { return x.device_id === id; })[0];
+      return r ? announceDeviceLabel(r) : id;
+    }, renderAnnouncePickers);
+}
+$("announceUserAdd").onclick = function () {
+  var u = $("announceUserPick").value;
+  if (u && announceTargetUsers.indexOf(u) === -1) announceTargetUsers.push(u);
+  renderAnnouncePickers();
+};
+$("announceDeviceAdd").onclick = function () {
+  var id = $("announceDevicePick").value;
+  if (id && announceTargetDevices.indexOf(id) === -1) announceTargetDevices.push(id);
+  renderAnnouncePickers();
+};
 function loadAnnounce() {
   $("announceStatus").textContent = "Loading…";
   rpc("announcement_admin_get")
@@ -481,8 +544,8 @@ function loadAnnounce() {
       $("announceEnabled").checked = !!a.enabled;
       $("announceStyle").value = a.style || "popup";
       $("announceAudience").value = a.audience || "all";
-      $("announceUsernames").value = (a.target_usernames || []).join("\n");
-      announceTargetDevices = a.target_device_ids || [];
+      announceTargetUsers = (a.target_usernames || []).slice();
+      announceTargetDevices = (a.target_device_ids || []).slice();
       announceAudienceUi();
       $("announceStatus").textContent = (a.enabled ? "Enabled" : "Disabled") +
         " · " + (a.style || "popup") + " · " + (a.audience || "all") +
@@ -500,18 +563,14 @@ $("saveAnnounce").onclick = function () {
     return;
   }
   var audience = $("announceAudience").value;
-  var usernames = $("announceUsernames").value.split(/[\n,]+/)
-    .map(function (u) { return u.trim().toLowerCase(); })
-    .filter(function (u) { return u; });
-  var deviceIds = Array.prototype.map.call(
-    document.querySelectorAll(".announceDevice:checked"),
-    function (c) { return c.value; });
+  var usernames = announceTargetUsers.slice();
+  var deviceIds = announceTargetDevices.slice();
   if (enabled && audience === "accounts" && !usernames.length) {
-    $("announceStatus").textContent = "Add at least one account username.";
+    $("announceStatus").textContent = "Pick at least one user from the drop-down.";
     return;
   }
   if (enabled && audience === "devices" && !deviceIds.length) {
-    $("announceStatus").textContent = "Tick at least one device.";
+    $("announceStatus").textContent = "Pick at least one device from the drop-down.";
     return;
   }
   $("announceStatus").textContent = "Saving…";
@@ -655,6 +714,22 @@ $("renewRows").onclick = function (ev) {
 // surface; Save renumbers "order" within each surface.
 var railsData = [];
 var RAIL_SURFACES = ["home", "movies", "kids"];
+// Parse a pasted MDBList link (or bare user/slug) into {user, slug}.
+// Accepts mdblist.com/lists/USER/SLUG with/without scheme, trailing
+// path/query, lists/USER/SLUG, or USER/SLUG. Null when no match.
+function parseRailLink(text) {
+  var s = String(text || "").trim();
+  if (!s) return null;
+  // Slug may itself contain a slash (official/movies/moviemeter).
+  var m = s.match(/mdblist\.com\/lists\/([A-Za-z0-9._-]{1,64})\/([A-Za-z0-9._\/-]{1,128}?)\/?(?:[?#].*)?$/i) ||
+          s.match(/^(?:lists\/)?([A-Za-z0-9._-]{1,64})\/([A-Za-z0-9._-]{1,128})\/?(?:[?#].*)?$/);
+  if (!m || m[2].indexOf("..") !== -1 || m[2].indexOf("//") !== -1) return null;
+  return { user: m[1], slug: m[2] };
+}
+function railTitleFromSlug(slug) {
+  return slug.split("/").pop().replace(/[-_]+/g, " ").replace(/\s+/g, " ").trim()
+    .replace(/\b\w/g, function (ch) { return ch.toUpperCase(); }).slice(0, 80);
+}
 function railRowHtml(r, i) {
   function inp(cls, val, w, ph) {
     return '<input class="' + cls + '" value="' + esc(val) + '" placeholder="' + ph +
@@ -695,9 +770,12 @@ function collectRails() {
   rows.forEach(function (tr) {
     function v(cls) { var el = tr.querySelector("." + cls); return el ? el.value.trim() : ""; }
     function c(cls) { var el = tr.querySelector("." + cls); return !!(el && el.checked); }
+    // A full MDBList link pasted into User or Slug also works.
+    var parsed = parseRailLink(v("railSlug")) || parseRailLink(v("railUser"));
     out.push({
-      title: v("railTitle"), user: v("railUser"),
-      slug: v("railSlug").replace(/^\/+|\/+$/g, ""),
+      title: v("railTitle") || (parsed ? railTitleFromSlug(parsed.slug) : ""),
+      user: parsed ? parsed.user : v("railUser"),
+      slug: parsed ? parsed.slug : v("railSlug").replace(/^\/+|\/+$/g, ""),
       surface: v("railSurface") || "home", group: v("railGroup"),
       series: c("railSeries"), enabled: c("railEnabled"), pinned: c("railPinned"),
       order: 0
@@ -731,6 +809,27 @@ function loadRails() {
     .catch(function (e) { $("railsStatus").textContent = String(e.message || e); });
 }
 $("refreshRails").onclick = loadRails;
+function addRailFromLink() {
+  var parsed = parseRailLink($("railLink").value);
+  if (!parsed) {
+    $("railsStatus").textContent =
+      "Paste an MDBList link like mdblist.com/lists/USER/SLUG first.";
+    return;
+  }
+  railsData = collectRails();
+  railsData.push({
+    title: railTitleFromSlug(parsed.slug), user: parsed.user, slug: parsed.slug,
+    surface: $("railLinkSurface").value || "home", group: "",
+    series: /(^|[-_])(shows?|series|tv)([-_]|$)/i.test(parsed.slug),
+    enabled: true, pinned: false, order: 0
+  });
+  $("railLink").value = "";
+  renderRails();
+  $("railsStatus").textContent = "Added \"" + railTitleFromSlug(parsed.slug) +
+    "\" (" + parsed.user + "/" + parsed.slug + ") — edit title/surface if needed, then Save rails.";
+}
+$("addRailLink").onclick = addRailFromLink;
+$("railLink").onkeydown = function (ev) { if (ev.key === "Enter") addRailFromLink(); };
 $("addRail").onclick = function () {
   railsData = collectRails();
   railsData.push({ title: "", user: "", slug: "", surface: "home", group: "",
